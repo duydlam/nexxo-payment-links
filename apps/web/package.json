@@ -3,7 +3,15 @@
   "version": "0.0.1",
   "private": true,
   "nx": {
-    "name": "web"
+    "name": "web",
+    "targets": {
+      "build": {
+        "dependsOn": [
+          "typecheck",
+          "^build"
+        ]
+      }
+    }
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
