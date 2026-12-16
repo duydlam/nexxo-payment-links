@@ -22,7 +22,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm nx format:check --all
-      - run: pnpm nx run-many -t lint test typecheck build
+      - run: pnpm nx run-many -t lint test typecheck build --outputStyle=static --verbose
       - name: Build and start the local stack
         run: docker compose up --build --detach --wait
       - name: Smoke test API and web containers

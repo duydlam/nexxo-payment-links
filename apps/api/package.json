@@ -5,6 +5,12 @@
   "nx": {
     "name": "api",
     "targets": {
+      "build": {
+        "dependsOn": [
+          "typecheck",
+          "^build"
+        ]
+      },
       "prune-lockfile": {
         "dependsOn": [
           "build"
