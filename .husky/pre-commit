@@ -1,0 +1,2 @@
+# nexxo-fp: fb05a0e2
+pnpm exec lint-staged

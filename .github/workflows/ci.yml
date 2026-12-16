@@ -1,0 +1,34 @@
+# nexxo-fp: 72cd9138
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm nx format:check --all
+      - run: pnpm nx run-many -t lint test typecheck build
+      - name: Build and start the local stack
+        run: docker compose up --build --detach --wait
+      - name: Smoke test API and web containers
+        run: |
+          test "$(curl --fail --silent http://localhost:3000/api/health)" = '{"status":"ok","service":"api"}'
+          curl --fail --silent http://localhost:4200/ >/dev/null
+      - name: Stop the local stack
+        if: always()
+        run: docker compose down

@@ -1,0 +1,11 @@
+# nexxo-fp: 89a2c5d3
+packages:
+  - 'packages/*'
+  - 'apps/*'
+allowBuilds:
+  '@parcel/watcher': false
+  unrs-resolver: false
+  '@nestjs/core': false
+  nx: true
+  '@swc/core': false
+  esbuild: false

@@ -1,0 +1,7 @@
+# nexxo-fp: c6247043
+node_modules
+.nx
+apps/*/dist
+apps/*/test-output
+pnpm-lock.yaml
+evidence

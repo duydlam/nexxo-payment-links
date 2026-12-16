@@ -1,0 +1,2 @@
+# nexxo-fp: ddc7ed79
+pnpm exec commitlint --edit "$1"

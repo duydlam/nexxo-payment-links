@@ -1,0 +1,71 @@
+<!-- nexxo-fp: 928a058e -->
+
+# Platform scaffold and audit
+
+- Tool and model: Codex / GPT-6
+- Task: Read the Nexxo technical-test brief, prepare the Payment Links platform repository setup, avoid implementing Payment Links business behavior, and verify local/production configuration.
+- Candidate code: 1234567890123452 (16 digits, Luhn check passed).
+- Files changed or created:
+  - `.codex/config.toml`
+  - `.codex/hooks.json`
+  - `.dockerignore`
+  - `.env.example`
+  - `.env.production.example`
+  - `.github/workflows/ci.yml`
+  - `.gitignore`
+  - `.husky/commit-msg`
+  - `.husky/pre-commit`
+  - `.prettierignore`
+  - `.prettierrc`
+  - `AGENTS.md`
+  - `CLAUDE.md`
+  - `README.md`
+  - `apps/api/.env.example`
+  - `apps/api/Dockerfile`
+  - `apps/api/eslint.config.mjs`
+  - `apps/api/package.json`
+  - `apps/api/src/app/app.controller.spec.ts`
+  - `apps/api/src/app/app.controller.ts`
+  - `apps/api/src/app/app.module.ts`
+  - `apps/api/src/app/app.service.spec.ts`
+  - `apps/api/src/health/health.controller.ts`
+  - `apps/api/src/main.ts`
+  - `apps/api/src/redis/redis.module.ts`
+  - `apps/api/src/redis/redis.service.ts`
+  - `apps/api/tsconfig.app.json`
+  - `apps/api/tsconfig.json`
+  - `apps/api/tsconfig.spec.json`
+  - `apps/api/vitest.config.mts`
+  - `apps/api/webpack.config.js`
+  - `apps/web/.env.example`
+  - `apps/web/Dockerfile`
+  - `apps/web/eslint.config.mjs`
+  - `apps/web/index.html`
+  - `apps/web/nginx.conf`
+  - `apps/web/package.json`
+  - `apps/web/public/favicon.ico`
+  - `apps/web/src/app/app.spec.tsx`
+  - `apps/web/src/app/app.tsx`
+  - `apps/web/src/main.tsx`
+  - `apps/web/src/styles.css`
+  - `apps/web/src/test-setup.ts`
+  - `apps/web/tsconfig.app.json`
+  - `apps/web/tsconfig.json`
+  - `apps/web/tsconfig.spec.json`
+  - `apps/web/vite.config.mts`
+  - `commitlint.config.mjs`
+  - `compose.production.yaml`
+  - `compose.yaml`
+  - `docs/SETUP_CHECKLIST.md`
+  - `eslint.config.mjs`
+  - `nx.json`
+  - `package.json`
+  - `pnpm-workspace.yaml`
+  - `tsconfig.base.json`
+  - `tsconfig.json`
+  - `vitest.config.mts`
+  - `pnpm-lock.yaml` (generated dependency lockfile)
+  - `evidence/SETUP_AUDIT.md`
+  - `agent-log/20261216-091325-platform-scaffold-and-audit.md`
+- Checks: Nx format check, API and web ESLint, Vitest tests, TypeScript typechecks, Nx builds, local and production Compose config validation, container builds, service health status, API `GET /api/health`, frontend-to-API Axios request observed in the browser, and zero browser console errors.
+- Outcome: Setup and local stack verified. VPS deployment remains pending because its host, registry, domain, and secret-injection details were intentionally left unspecified. The captured browser screenshot shows the connected frontend and API response.

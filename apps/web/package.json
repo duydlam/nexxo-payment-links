@@ -1,0 +1,19 @@
+{
+  "name": "@nexxo/web",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "web"
+  },
+  "dependencies": {
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
+    "@mui/icons-material": "9.6.0",
+    "@mui/material": "9.6.0",
+    "axios": "1.22.0",
+    "dotenv": "^18.0.10"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^8.0.0"
+  }
+}

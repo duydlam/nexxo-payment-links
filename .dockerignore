@@ -1,0 +1,11 @@
+# nexxo-fp: c7603435
+node_modules
+.nx
+.git
+.env
+.env.*
+!.env.example
+!.env.production.example
+apps/*/dist
+coverage
+evidence
