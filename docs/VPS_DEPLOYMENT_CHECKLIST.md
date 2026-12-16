@@ -13,7 +13,8 @@
 ## Required decisions and setup
 
 - [x] Confirm production FQDN `nexxo-payment-links.waterbase.io.vn`; Cloudflare Tunnel owns the public hostname route and TLS.
-- [x] Confirm GHCR images remain private; the cluster image-pull Secret exists but authorization against these packages is not yet verified.
+- [ ] Set both published GHCR packages to private after the first publish, then set `GHCR_PRIVATE_READY=true`.
+- [ ] Verify the cluster pull Secret against both private packages before deployment.
 - [x] Create an isolated PostgreSQL database/user and Redis ACL identity without changing shared service settings or exposing data ports.
 - [x] Store app runtime values in isolated Kubernetes Secrets and reference them from both workloads. Vault is the source for some existing backend services, but this host has no authenticated Vault write path, so these values remain in the cluster Secrets for now.
 - [x] Prepare the server-owned deployment script and Kubernetes resources for immutable API and web image references.
