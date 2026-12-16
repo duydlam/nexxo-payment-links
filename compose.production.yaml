@@ -16,7 +16,9 @@ services:
       DB_NAME: ${POSTGRES_DB:?Set POSTGRES_DB}
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_USERNAME: ${REDIS_USERNAME:-}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-}
     ports:
       - '${API_PORT:-3000}:3000'
     depends_on:

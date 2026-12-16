@@ -11,7 +11,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     this.client = new Redis({
       host: config.get<string>('REDIS_HOST', 'localhost'),
       port: Number(config.get<string>('REDIS_PORT', '6379')),
+      username: config.get<string>('REDIS_USERNAME') || undefined,
       password: config.get<string>('REDIS_PASSWORD') || undefined,
+      keyPrefix: config.get<string>('REDIS_KEY_PREFIX') || undefined,
       lazyConnect: true,
       maxRetriesPerRequest: 1,
     });
