@@ -54,6 +54,7 @@ vitest.config.*.timestamp*
 
 vite.config.*.timestamp*
 # Local environment and generated evidence
+/.codex/
 .env
 .env.*
 !.env.example
