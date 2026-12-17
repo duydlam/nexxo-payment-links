@@ -25,6 +25,6 @@
 - [x] Validate workflow and deployment configuration syntax without revealing secret values. Verify the restricted SSH wrapper rejects invalid image references without applying resources.
 - [x] Run format, lint, tests, typecheck, and build checks after the final edits.
 - [x] Validate both Docker image builds and production Compose configuration. Verify the local FE-to-BE request through the Nginx `/api/health` proxy returns HTTP 200.
-- [ ] Verify both image pushes and the server-side deployment invocation from GitHub Actions. Publish/deploy gates are configured after the successful private pull test.
-- [ ] Confirm new pods are healthy, API/web probes pass, and the public Cloudflare Tunnel/TLS route matches the confirmed FQDN.
+- [x] Verify both immutable image pushes and the server-side deployment invocation from GitHub Actions. Release run #3 succeeded for commit `1b9604b` after the private-image pull test.
+- [x] Confirm API/web pods are healthy, API/web probes pass, FE-to-BE `/api/health` succeeds through Nginx, and public HTTPS route `nexxo-payment-links.waterbase.io.vn` reaches the web Service through Cloudflare Tunnel.
 - [x] Audit changed paths for environment/key files, confirm no secret values entered logs or Git, and record final evidence.
