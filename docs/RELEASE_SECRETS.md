@@ -18,7 +18,7 @@ Configure these repository secrets before enabling a production release.
 
 Set `GHCR_PRIVATE_READY=true` only after both GHCR package settings show private visibility and K3s has authenticated pulls for both images. Until then, main-branch quality checks run and publishing is skipped. Set `WATERBASE_DEPLOY_READY=true` after the SSH host key and restricted account, private-image pull Secret, server deployment script, and runtime secrets are verified. Until both variables are true, deployment is skipped. The Cloudflare Tunnel route is added after the first deployment reports healthy pods and probes, so the public hostname never points at an unready application.
 
-The workflow uses the automatically provided `GITHUB_TOKEN` with `packages: write` to publish images. No PostgreSQL or Redis credentials are passed through GitHub Actions. Keep application runtime configuration in the server-side secret store and expose it to Kubernetes without printing its values.
+The workflow uses the automatically provided `GITHUB_TOKEN` with `packages: write` to publish images. No PostgreSQL, Redis, or JWT credentials are passed through GitHub Actions. Keep application runtime configuration in the server-side secret store and expose it to Kubernetes without printing its values. The API runtime Secret must include `JWT_SECRET`, and production must set `AUTH_DEMO_ENABLED=false` before an image containing `AuthModule` is deployed.
 
 ## Image contract
 
@@ -44,4 +44,5 @@ The restricted SSH user invokes the root-owned sudo wrapper, which calls the ser
 
 - Five Waterbase SSH secrets are configured, with the dedicated key and host fingerprint kept out of logs and repository files.
 - Both GHCR packages are private. The K3s `ghcr-pull` secret successfully pulled both packages.
-- The Cloudflare Tunnel route and TLS for `nexxo-payment-links.waterbase.io.vn` remain the post-deployment public-readiness step.
+- Cloudflare Tunnel routes `nexxo-payment-links.waterbase.io.vn` to the web Service. This hostname currently serves the deployed platform scaffold.
+- Before deploying the JWT module, add a unique strong `JWT_SECRET` to the API runtime Kubernetes Secret and keep `AUTH_DEMO_ENABLED=false`. Do not use the local template value in production.

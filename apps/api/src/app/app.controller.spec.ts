@@ -1,16 +1,13 @@
 // nexxo-fp: 7f3fd9a0
 import { Test } from '@nestjs/testing';
-import { HealthController } from '../health/health.controller';
+import { AppController } from './app.controller';
 
-describe('HealthController', () => {
-  it('reports the API as ready', async () => {
+describe('AppController', () => {
+  it('returns the API root message', async () => {
     const module = await Test.createTestingModule({
-      controllers: [HealthController],
+      controllers: [AppController],
     }).compile();
 
-    expect(module.get(HealthController).getHealth()).toEqual({
-      status: 'ok',
-      service: 'api',
-    });
+    expect(module.get(AppController).getRoot()).toEqual({ message: 'Nexxo API is ready' });
   });
 });

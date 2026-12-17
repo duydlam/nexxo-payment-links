@@ -23,6 +23,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     await this.client.connect();
   }
 
+  async ping(): Promise<void> {
+    const response = await this.client.ping();
+    if (response !== 'PONG') {
+      throw new Error('Redis health check failed');
+    }
+  }
+
   async onModuleDestroy(): Promise<void> {
     await this.client.quit();
   }

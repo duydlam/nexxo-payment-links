@@ -17,6 +17,9 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_API_BASE_URL': JSON.stringify(
         env.VITE_API_BASE_URL || 'http://localhost:3000/api',
       ),
+      'import.meta.env.VITE_AUTH_DEMO_ENABLED': JSON.stringify(
+        env.VITE_AUTH_DEMO_ENABLED || 'false',
+      ),
     },
     server: { port: 4200, host: '0.0.0.0' },
     preview: { port: 4300, host: '0.0.0.0' },
