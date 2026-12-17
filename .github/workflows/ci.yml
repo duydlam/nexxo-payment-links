@@ -27,7 +27,8 @@ jobs:
         run: docker compose up --build --detach --wait
       - name: Smoke test API and web containers
         run: |
-          test "$(curl --fail --silent http://localhost:3000/api/health)" = '{"status":"ok","service":"api"}'
+          curl --fail --silent http://localhost:3000/api/health/live | jq --exit-status '.status == "ok" and .service == "api"' >/dev/null
+          curl --fail --silent http://localhost:3000/api/health | jq --exit-status '.status == "ok" and .details.database.status == "up" and .details.redis.status == "up"' >/dev/null
           curl --fail --silent http://localhost:4200/ >/dev/null
       - name: Stop the local stack
         if: always()
