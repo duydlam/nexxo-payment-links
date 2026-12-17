@@ -1,11 +1,11 @@
-# nexxo-fp: 36940da1
+# nexxo-fp: 1ea4a6ef
 server {
   listen 80;
   server_name _;
   root /usr/share/nginx/html;
   index index.html;
   location ^~ /api/ {
-    proxy_pass http://nexxo-payment-links-api.prod.svc.cluster.local:3000;
+    proxy_pass http://${API_SERVICE_HOST}:3000;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

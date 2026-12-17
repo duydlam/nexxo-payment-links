@@ -69,7 +69,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     needs: quality-and-publish
-    if: vars.GHCR_PRIVATE_READY == 'true' && vars.WATERBASE_PRODUCTION_READY == 'true'
+    if: vars.GHCR_PRIVATE_READY == 'true' && vars.WATERBASE_DEPLOY_READY == 'true'
     environment: production
     steps:
       - name: Deploy immutable images

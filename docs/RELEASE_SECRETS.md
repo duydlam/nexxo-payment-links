@@ -2,7 +2,7 @@
 
 # Release workflow configuration contract
 
-The `Release` workflow runs on pushes to `main`. It runs format, lint, tests, typecheck, and builds. GHCR publishing is disabled until the repository variable `GHCR_PRIVATE_READY` is set to `true`. SSH deployment also requires `WATERBASE_PRODUCTION_READY=true`.
+The `Release` workflow runs on pushes to `main`. It runs format, lint, tests, typecheck, and builds. GHCR publishing is enabled after both packages are private and K3s can pull both images using the read-only `ghcr-pull` secret. SSH deployment also requires `WATERBASE_DEPLOY_READY=true` after the restricted SSH account, pinned host key, deploy wrapper, and runtime configuration are verified.
 
 ## GitHub Actions secrets
 
@@ -16,7 +16,7 @@ Configure these repository secrets before enabling a production release.
 | `WATERBASE_SSH_PRIVATE_KEY` | Dedicated deployment key, stored only as a GitHub Actions secret and on the authorized SSH endpoint | Generate specifically for this workflow                       |
 | `WATERBASE_SSH_KNOWN_HOSTS` | Pinned SSH host-key entry for strict host verification                                              | Verify against the server console or trusted operator channel |
 
-Set `GHCR_PRIVATE_READY=true` only after both GHCR package settings show private visibility. Until then, main-branch quality checks run and publishing is skipped. Set `WATERBASE_PRODUCTION_READY=true` only after the SSH host key and restricted account, private-image pull Secret, server deployment script, and Cloudflare Tunnel hostname route are verified. Until both variables are true, deployment is skipped. Do not set either variable during initial setup.
+Set `GHCR_PRIVATE_READY=true` only after both GHCR package settings show private visibility and K3s has authenticated pulls for both images. Until then, main-branch quality checks run and publishing is skipped. Set `WATERBASE_DEPLOY_READY=true` after the SSH host key and restricted account, private-image pull Secret, server deployment script, and runtime secrets are verified. Until both variables are true, deployment is skipped. The Cloudflare Tunnel route is added after the first deployment reports healthy pods and probes, so the public hostname never points at an unready application.
 
 The workflow uses the automatically provided `GITHUB_TOKEN` with `packages: write` to publish images. No PostgreSQL or Redis credentials are passed through GitHub Actions. Keep application runtime configuration in the server-side secret store and expose it to Kubernetes without printing its values.
 
@@ -40,9 +40,8 @@ bash /opt/waterbase/deploy/nexxo-payment-links/deploy.sh \
 
 The restricted SSH user invokes the root-owned sudo wrapper, which calls the server deployment script. The wrapper consumes the API ref first and the web ref second. Do not put connection strings, passwords, private keys, or generated credentials in this document or the repository.
 
-## Pending inputs
+## Initial setup status
 
-- Set the five Waterbase SSH secrets after the host account and pinned host key are verified.
-- Confirm both package visibilities are private, then set `GHCR_PRIVATE_READY=true`.
-- Verify the read-only GHCR image-pull Secret named `ghcr-pull` directly on the server/K3s side and attach it to both workloads before deploying private images.
-- Configure and verify the Cloudflare Tunnel route and TLS for `nexxo-payment-links.waterbase.io.vn` before enabling deployment.
+- Five Waterbase SSH secrets are configured, with the dedicated key and host fingerprint kept out of logs and repository files.
+- Both GHCR packages are private. The K3s `ghcr-pull` secret successfully pulled both packages.
+- The Cloudflare Tunnel route and TLS for `nexxo-payment-links.waterbase.io.vn` remain the post-deployment public-readiness step.
