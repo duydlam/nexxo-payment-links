@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DataSource } from 'typeorm';
 import { RedisService } from '../redis/redis.service';
 import { integration, testDb } from '../testing';
@@ -106,6 +106,41 @@ integration('merchant authentication and independent sessions', () => {
       await expect(auth.login(credentials)).rejects.toBeInstanceOf(UnauthorizedException);
       await expect(auth.login(credentials)).rejects.toThrow('Email hoặc mật khẩu không chính xác');
     }
+  });
+
+  it('rolls back registration and removes a possibly written session when Redis rejects', async () => {
+    const failingRedis = {
+      setSession: async () => {
+        throw new Error('Redis unavailable');
+      },
+      deleteSession: async () => undefined,
+    } as unknown as RedisService;
+    const isolated = new AuthService(db, jwt, failingRedis, config);
+    await expect(
+      isolated.register({
+        ...input,
+        email: 'redis-failure@example.test',
+      }),
+    ).rejects.toThrow('Redis unavailable');
+    const [{ count }] = await db.query('SELECT count(*) FROM merchants WHERE email=$1', [
+      'redis-failure@example.test',
+    ]);
+    expect(count).toBe('0');
+  });
+
+  it('rolls back registration when JWT signing fails before a session is stored', async () => {
+    const sign = vi.spyOn(jwt, 'signAsync').mockRejectedValueOnce(new Error('JWT signing failed'));
+    await expect(
+      auth.register({
+        ...input,
+        email: 'jwt-failure@example.test',
+      }),
+    ).rejects.toThrow('JWT signing failed');
+    const [{ count }] = await db.query('SELECT count(*) FROM merchants WHERE email=$1', [
+      'jwt-failure@example.test',
+    ]);
+    expect(count).toBe('0');
+    sign.mockRestore();
   });
 
   it('rejects expired JWTs without extending the session', async () => {

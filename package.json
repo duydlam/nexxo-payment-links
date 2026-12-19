@@ -12,6 +12,7 @@
     "prepare": "husky",
     "seed:local": "docker compose exec -T api node apps/api/dist/main.js seed",
     "seed:local:clean": "docker compose exec -T api node apps/api/dist/main.js clean",
+    "test:coverage": "pnpm test:integration --coverage && vitest run --config apps/web/vite.config.mts --coverage",
     "test:integration": "INTEGRATION=1 REDIS_PORT=16389 vitest run --config apps/api/vitest.config.mts"
   },
   "private": true,

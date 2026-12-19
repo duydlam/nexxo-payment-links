@@ -30,7 +30,14 @@ export default defineConfig(({ mode }) => {
       setupFiles: ['./src/test-setup.ts'],
       include: ['{src,tests}/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
       reporters: ['default'],
-      coverage: { reportsDirectory: './test-output/vitest/coverage', provider: 'v8' as const },
+      coverage: {
+        include: ['src/**/*.{ts,tsx}'],
+        exclude: ['**/*.{spec,test}.*', '**/*.d.ts', 'src/test-setup.ts'],
+        thresholds: { lines: 80, statements: 77, branches: 73, functions: 75 },
+        reporter: ['text', 'html'],
+        reportsDirectory: './test-output/vitest/coverage',
+        provider: 'v8' as const,
+      },
     },
   };
 });

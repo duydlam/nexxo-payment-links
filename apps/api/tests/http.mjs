@@ -118,3 +118,17 @@ test(
     await request('/auth/logout', { bearer: other, body: {} });
   },
 );
+
+test('Nginx routes malformed payment links to the same React shell as valid links', async () => {
+  const base = 'http://127.0.0.1:' + Number(process.env.HTTP_WEB_PORT ?? 4200);
+  const root = await fetch(base);
+  assert.equal(root.status, 200);
+  const shell = await root.text();
+  assert.match(shell, /id="root"/);
+  for (const path of ['/pay/invalid', '/pay/invalid.png', '/pay/invalid.js', '/pay/a.b.css']) {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200, path);
+    assert.equal(await response.text(), shell, path);
+  }
+  assert.equal((await fetch(base + '/missing-asset.js')).status, 404);
+});

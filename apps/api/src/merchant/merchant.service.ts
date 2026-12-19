@@ -45,8 +45,15 @@ export class MerchantService {
 
   async list(merchantId: string): Promise<Invoice[]> {
     const stale: { id: string }[] = await this.db.query(
-      `SELECT id FROM invoices WHERE merchant_id=$1 AND
-       (status='pending' OR (status='unpaid' AND expires_at<=clock_timestamp()))`,
+      `SELECT i.id FROM invoices i WHERE i.merchant_id=$1 AND (
+         (i.status='unpaid' AND i.expires_at<=clock_timestamp()) OR
+         (i.status='pending' AND EXISTS (
+           SELECT 1 FROM attempts a WHERE a.invoice_id=i.id AND a.status='pending'
+             AND (a.timeout_at<=clock_timestamp() OR EXISTS (
+               SELECT 1 FROM receipts r WHERE r.attempt_id=a.id AND r.processed_at IS NULL
+             ))
+         ))
+       )`,
       [merchantId],
     );
     for (const row of stale) await this.payments.refresh(row.id);

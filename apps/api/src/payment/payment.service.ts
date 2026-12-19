@@ -371,6 +371,12 @@ export class PaymentService {
          VALUES ($1, $2, $3, $4)`,
         [attemptId, transactionId, outcome, receivedAt],
       );
+      await tx.query(
+        `UPDATE outbox SET recover_at=NULL
+          WHERE attempt_id=$1 AND kind='MOCK_PROVIDER_RESULT'
+            AND status IN ('DONE','RECOVERED')`,
+        [attemptId],
+      );
     });
   }
 
@@ -490,7 +496,8 @@ export class PaymentService {
     // Failed provider jobs with late receipts are left for bounded recovery.
     if (mock.status === 'FAILED' && actor !== 'recovery' && !timely) return;
     const seen = new Set<string>();
-    let successfulTransaction: string | null = null;
+    let successfulTransaction: string | null =
+      attempt.status === 'succeeded' ? attempt.transaction_id : null;
     for (const receipt of receipts) {
       const identity = `${receipt.transaction_id}:${receipt.outcome}`;
       if (receipt.processed_at) {

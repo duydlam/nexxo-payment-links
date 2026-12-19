@@ -81,14 +81,20 @@ export class PaymentScan {
       `WITH candidates AS (
  SELECT m.id FROM outbox m JOIN attempts a ON a.id=m.attempt_id
  JOIN outbox t ON t.attempt_id=m.attempt_id AND t.kind='PAYMENT_TIMEOUT'
- WHERE m.kind='MOCK_PROVIDER_RESULT' AND m.status='FAILED' AND m.recoveries<$1
- AND coalesce(m.recover_at,m.failed_at+$2 * interval '1 millisecond')<=now()
- AND (a.status<>'pending' OR (t.status='FAILED' AND t.failed_at+$2 * interval '1 millisecond'<=now()))
+ WHERE m.kind='MOCK_PROVIDER_RESULT'
+ AND (
+   (m.status='FAILED' AND m.recoveries<$1
+     AND coalesce(m.recover_at,m.failed_at+$2 * interval '1 millisecond')<=now()
+     AND (a.status<>'pending' OR (t.status='FAILED'
+       AND greatest(m.failed_at,t.failed_at)+$2 * interval '1 millisecond'<=now())))
+   OR (m.status IN ('DONE','RECOVERED') AND a.status<>'pending'
+     AND coalesce(m.recover_at,m.due_at)<=now())
+ )
  AND EXISTS(SELECT 1 FROM receipts r WHERE r.attempt_id=a.id AND r.processed_at IS NULL
    AND (a.status<>'pending' OR r.received_at<a.timeout_at))
  ORDER BY m.failed_at LIMIT 16 FOR UPDATE OF m SKIP LOCKED
  ), claimed AS (
- UPDATE outbox o SET recoveries=recoveries+1,recover_at=now()+$2 * interval '1 millisecond'
+ UPDATE outbox o SET recoveries=recoveries+CASE WHEN o.status='FAILED' THEN 1 ELSE 0 END,recover_at=now()+$2 * interval '1 millisecond'
  FROM candidates c WHERE o.id=c.id RETURNING o.attempt_id)
  SELECT * FROM claimed`,
       [recoveries, recoveryMs],
@@ -97,6 +103,15 @@ export class PaymentScan {
       try {
         await this.payments.recover(attemptId);
       } catch (error) {
+        // A fresh delivery is not a recovery. Only enter the bounded retry
+        // schedule if its first settlement fails and the receipt is still pending.
+        await this.db.query(
+          `UPDATE outbox SET status='FAILED',failed_at=now(),last_error=$2,
+           recover_at=now()+$3 * interval '1 millisecond',recoveries=0
+           WHERE attempt_id=$1 AND kind='MOCK_PROVIDER_RESULT' AND status IN ('DONE','RECOVERED')
+           AND EXISTS (SELECT 1 FROM receipts WHERE attempt_id=$1 AND processed_at IS NULL)`,
+          [attemptId, failureType(error), recoveryMs],
+        );
         await audit(this.db.manager, 'OUTBOX_RECOVERY_FAILED', {
           attemptId,
           reason: failureType(error),

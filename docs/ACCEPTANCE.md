@@ -8,8 +8,8 @@ Local evidence for the [45 acceptance criteria](../requirements.md#L151). The ch
 
 | Evaluation                                         | Observed result                                                                                                                                                                                  |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Backend Vitest with real PostgreSQL and Redis      | 97 passed in 11 files, including the regular unit tests. V8 reported 91.10% statements, 83.89% branches, 94.94% functions and 94.94% lines.                                                      |
-| React component and money tests                    | 34 passed in 3 files. V8 reported 70.24% statements, 67.17% branches, 61.29% functions and 71.73% lines.                                                                                         |
+| Backend Vitest with real PostgreSQL and Redis      | 107 passed in 13 files. V8 reported 82.98% statements, 78.66% branches, 82.64% functions and 85.48% lines.                                                                                       |
+| React component and money tests                    | 43 passed in 4 files. V8 reported 81.60% statements, 77.19% branches, 76.61% functions and 83.75% lines.                                                                                         |
 | Docker Compose with a fresh database               | One migration, zero invoices and zero merchants. Web through Nginx reported healthy DB and Redis. The HTTP test passed without seed. Three paid invoices remained across API and worker restart. |
 | Production Compose profile on loopback             | Synthetic runtime values. Both images built. Nginx readiness and the HTTP test passed. The seed command failed as intended.                                                                      |
 | Worker still running while API stopped             | Stop API 3 seconds after acceptance for 32 seconds. Invoice paid, one charge, zero late successes.                                                                                               |
@@ -19,13 +19,23 @@ Local evidence for the [45 acceptance criteria](../requirements.md#L151). The ch
 | Independent queue consumers                        | Two BullMQ consumers registered one scheduler and held different ticks concurrently. A separate locked row was skipped.                                                                          |
 | K3s preparation                                    | Bash syntax and invalid-tag rejection checked locally. No release or production migration was run from this branch.                                                                              |
 
-Reproduce with the [README commands](../README.md#development-and-checks). For the coverage measurements run the following with the test services up. Vitest reports only instrumented sources. The HTTP run is separate from the Vitest totals.
+## Audit regression checks
 
-```sh
-INTEGRATION=1 REDIS_PORT=16389 pnpm exec vitest run --config apps/api/vitest.config.mts --coverage --coverage.reporter=text
-pnpm exec vitest run --config apps/web/vite.config.mts --coverage --coverage.reporter=text
-node --test apps/api/tests/http.mjs
-```
+The original measurement only counted imported files. Both CI and release now include all application TypeScript and TSX, excluding tests, declarations and test helpers. On the same basis, API line coverage rose from 80.17% to 85.48% and web from 71.39% to 83.75%. Reconciliation reached 94.11%, invoice management 75.19%, web API helpers 72.97% and the validation filter 100%. The separate Docker HTTP checks are outside these percentages.
+
+Run `pnpm test:coverage` with the [isolated test services](../README.md#development-and-checks) running. The minimums apply to each project separately. With local Compose up, run `node --test apps/api/tests/http.mjs` to check both the HTTP workflow and Nginx routing.
+
+| Check                        | Local observation                                                                                                                                                                                                                                                                                                                                              |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC-22 · concurrent tabs      | Two Chrome tabs submitted different commands for Studio booking. The [second tab](../evidence/payment-links/audit-conflict.png) showed pending with only manual refresh. The database recorded one pending rejection, one attempt and one charge. Both views reached paid.                                                                                     |
+| AC-19 · lost response        | A 28-second PostgreSQL row lock on Design review outlasted the 15-second HTTP timeout. The [resend prompt](../evidence/payment-links/audit-timeout.png) disappeared on [manual refresh](../evidence/payment-links/audit-resolved.png) after the worker settled. One attempt and one charge.                                                                    |
+| AC-28 · malformed URLs       | Chrome showed the [generic error](../evidence/payment-links/audit-invalid.png) for a malformed PNG path. HTTP checks also covered JS and CSS suffixes and a missing static asset.                                                                                                                                                                              |
+| AC-40–42 · terminal receipts | Injected two synthetic receipts after settlement into the disposable database, without calling recovery directly. The running worker audited one duplicate, flagged one Potential Duplicate Payment and left zero unprocessed receipts. [Scan tests](../apps/api/src/scan.spec.ts) cover the reverse outcome, concurrent scans, retry and repeated deliveries. |
+| AC-43 · cleanup              | [Chrome after reseeding](../evidence/payment-links/audit-recon.png) displayed both read-only rows. In a second cleanup cycle the independent reconciliation above survived. Counts were 1, 1, 3, 1 after clean, clean, seed, clean.                                                                                                                            |
+| Registration                 | On the isolated stack with Redis stopped, registration returned HTTP 500 and persisted zero accounts for the test address. After restart, the same email returned HTTP 201 and one account.                                                                                                                                                                    |
+| Merchant list                | [A PostgreSQL test](../apps/api/src/list-refresh.spec.ts) verifies that a pending invoice with no receipt or timeout needs no individual refresh transaction. Expired invoices, stored receipts and timeouts still trigger refresh.                                                                                                                            |
+
+The following original Chrome and outage observations predate this follow-up. The follow-up repeated the targeted regressions above. The test provider normally emits a single response per attempt.
 
 ## Manual Chrome observations
 

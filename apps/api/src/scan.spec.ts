@@ -166,7 +166,9 @@ integration('Outbox leases and recovery', () => {
   it('reuses the same provider charge after a worker dies before persisting receipt', async () => {
     const { attemptId, id } = await create();
     const [job] = await scan.claim();
-    const initial = await new MockProviderService(db).charge(attemptId, 'success');
+    const provider = new MockProviderService(db);
+    await provider.prepareCharge(attemptId, 'success');
+    const initial = await provider.result(db.manager, attemptId);
     await expire(job.id);
     await scan.run();
     expect(
@@ -174,6 +176,164 @@ integration('Outbox leases and recovery', () => {
     ).toEqual([{ transaction_id: initial.transactionId }]);
     expect((await db.query('SELECT status FROM invoices WHERE id=$1', [id]))[0].status).toBe(
       'paid',
+    );
+  });
+  it('reconciles an unprocessed post-terminal success through concurrent scan retries', async () => {
+    const { attemptId } = await create();
+    await service.handle((await scan.claim())[0]);
+    await db.query(
+      `INSERT INTO receipts(attempt_id,transaction_id,outcome,received_at)
+       VALUES($1,'late-success','success',now())`,
+      [attemptId],
+    );
+    const recover = vi.spyOn(service, 'recover');
+    recover.mockRejectedValueOnce(new Error('temporary settlement failure'));
+    await Promise.all([scan.recoverDue(), scan.recoverDue()]);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(
+      await db.query(
+        "SELECT processed_at FROM receipts WHERE attempt_id=$1 AND transaction_id='late-success'",
+        [attemptId],
+      ),
+    ).toEqual([{ processed_at: null }]);
+
+    await db.query(
+      "UPDATE outbox SET recover_at=now()-interval '1 second' WHERE attempt_id=$1 AND kind='MOCK_PROVIDER_RESULT'",
+      [attemptId],
+    );
+    recover.mockRestore();
+    await Promise.all([scan.recoverDue(), scan.recoverDue()]);
+    expect(
+      await db.query('SELECT reason FROM reconciliations WHERE attempt_id=$1', [attemptId]),
+    ).toEqual([{ reason: 'Potential Duplicate Payment' }]);
+    expect(
+      await db.query(
+        "SELECT status FROM outbox WHERE attempt_id=$1 AND kind='MOCK_PROVIDER_RESULT'",
+        [attemptId],
+      ),
+    ).toEqual([{ status: 'RECOVERED' }]);
+  });
+  it('records a success following failure with the same transaction only once on actual ticks', async () => {
+    const { attemptId, id } = await create();
+    await db.query("UPDATE attempts SET outcome='fail' WHERE id=$1", [attemptId]);
+    await scan.run();
+    const [{ transaction_id: transactionId, status }] = await db.query(
+      'SELECT transaction_id,status FROM attempts WHERE id=$1',
+      [attemptId],
+    );
+    expect(status).toBe('failed');
+    for (const outcome of ['fail', 'success', 'success'] as const) {
+      await service.receive(attemptId, transactionId, outcome, new Date());
+      await scan.run();
+    }
+    expect(
+      await db.query('SELECT reason FROM reconciliations WHERE attempt_id=$1', [attemptId]),
+    ).toEqual([{ reason: 'Late Success' }]);
+    expect(
+      await db.query(
+        "SELECT reason FROM audit_events WHERE attempt_id=$1 AND event='PROVIDER_RECEIPT' ORDER BY id",
+        [attemptId],
+      ),
+    ).toEqual(
+      ['provider_result', 'duplicate_receipt', 'Late Success', 'duplicate_receipt'].map(
+        (reason) => ({ reason }),
+      ),
+    );
+    expect(await db.query('SELECT status FROM invoices WHERE id=$1', [id])).toEqual([
+      { status: 'unpaid' },
+    ]);
+  });
+  it('orders stored terminal receipts by received time then sequence in the scan path', async () => {
+    const { attemptId } = await create();
+    await service.handle((await scan.claim())[0]);
+    const [{ finished_at: finishedAt }] = await db.query(
+      'SELECT finished_at FROM attempts WHERE id=$1',
+      [attemptId],
+    );
+    await db.query(
+      `INSERT INTO receipts(attempt_id,transaction_id,outcome,received_at)
+       VALUES($1,'transaction-x','fail',$2),($1,'transaction-x','success',$2)`,
+      [attemptId, new Date(finishedAt.getTime() + 1000)],
+    );
+    await scan.recoverDue();
+    expect(
+      await db.query('SELECT reason FROM reconciliations WHERE attempt_id=$1', [attemptId]),
+    ).toEqual([{ reason: 'Potential Duplicate Payment' }]);
+    expect(
+      await db.query(
+        "SELECT reason FROM audit_events WHERE attempt_id=$1 AND event='PROVIDER_RECEIPT' ORDER BY id",
+        [attemptId],
+      ),
+    ).toEqual([
+      { reason: 'provider_result' },
+      { reason: 'provider_result' },
+      { reason: 'Potential Duplicate Payment' },
+    ]);
+  });
+  it('deduplicates repeated terminal receipts in concurrent scans', async () => {
+    const { attemptId } = await create();
+    await service.handle((await scan.claim())[0]);
+    const [{ finished_at: finishedAt }] = await db.query(
+      'SELECT finished_at FROM attempts WHERE id=$1',
+      [attemptId],
+    );
+    await db.query(
+      `INSERT INTO receipts(attempt_id,transaction_id,outcome,received_at)
+       VALUES($1,'transaction-x','success',$2),($1,'transaction-x','success',$2)`,
+      [attemptId, new Date(finishedAt.getTime() + 1000)],
+    );
+    await Promise.all([scan.recoverDue(), scan.recoverDue()]);
+    expect(
+      await db.query('SELECT reason FROM reconciliations WHERE attempt_id=$1', [attemptId]),
+    ).toEqual([{ reason: 'Potential Duplicate Payment' }]);
+    expect(
+      await db.query(
+        "SELECT reason FROM audit_events WHERE attempt_id=$1 AND event='PROVIDER_RECEIPT' ORDER BY id",
+        [attemptId],
+      ),
+    ).toEqual([
+      { reason: 'provider_result' },
+      { reason: 'Potential Duplicate Payment' },
+      { reason: 'duplicate_receipt' },
+    ]);
+  });
+  it('processes each later provider delivery promptly regardless of earlier scan retries', async () => {
+    const { attemptId } = await create();
+    await service.handle((await scan.claim())[0]);
+    await db.query(
+      "UPDATE outbox SET recoveries=3,recover_at=now()+interval '1 hour' WHERE attempt_id=$1 AND kind='MOCK_PROVIDER_RESULT'",
+      [attemptId],
+    );
+    for (let index = 0; index < 4; index++) {
+      await service.receive(
+        attemptId,
+        `provider-tx-${index}`,
+        'success',
+        new Date(Date.now() + index),
+      );
+      await scan.run();
+    }
+    expect(
+      await db.query(
+        "SELECT recoveries FROM outbox WHERE attempt_id=$1 AND kind='MOCK_PROVIDER_RESULT'",
+        [attemptId],
+      ),
+    ).toEqual([{ recoveries: 3 }]);
+    expect(
+      await db.query(
+        'SELECT processed_at IS NOT NULL AS processed FROM receipts WHERE attempt_id=$1 ORDER BY receipt_sequence',
+        [attemptId],
+      ),
+    ).toEqual(Array.from({ length: 5 }, () => ({ processed: true })));
+    expect(
+      await db.query(
+        'SELECT reason FROM reconciliations WHERE attempt_id=$1 ORDER BY transaction_id',
+        [attemptId],
+      ),
+    ).toEqual(
+      Array.from({ length: 4 }, () => ({
+        reason: 'Potential Duplicate Payment',
+      })),
     );
   });
 });

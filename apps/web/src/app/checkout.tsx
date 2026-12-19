@@ -52,6 +52,7 @@ export function Checkout({ token }: { token: string }) {
   const [reference, setReference] = useState<string | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<{ key: string; input: ChargeInput } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [conflictNeedsRefresh, setConflictNeedsRefresh] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -101,6 +102,11 @@ export function Checkout({ token }: { token: string }) {
       } else {
         const { data } = await publicApi.get<PublicInvoice>(`/public/${token}`);
         setInvoice(data);
+        setConflictNeedsRefresh(false);
+        if (['paid', 'cancelled', 'expired'].includes(data.status)) {
+          setUnconfirmed(null);
+          setReference(null);
+        }
       }
     } catch (caught) {
       setError(errorMessage(caught));
@@ -128,6 +134,23 @@ export function Checkout({ token }: { token: string }) {
       if (uncertain(caught) || status === 429) {
         setUnconfirmed(request);
         setError('Mất kết nối. Chưa xác định được kết quả thanh toán.');
+      } else if (status === 409) {
+        setUnconfirmed(null);
+        try {
+          const { data } = await publicApi.get<PublicInvoice>(`/public/${token}`);
+          setInvoice(data);
+          setConflictNeedsRefresh(false);
+          setError(
+            data.status === 'pending'
+              ? 'Yêu cầu thanh toán khác đang được xử lý. Hãy làm mới trạng thái.'
+              : data.status === 'unpaid'
+                ? 'Yêu cầu thanh toán khác không được tiếp nhận. Bạn có thể thử lại.'
+                : '',
+          );
+        } catch (refreshError) {
+          setConflictNeedsRefresh(true);
+          setError(errorMessage(refreshError));
+        }
       } else {
         setUnconfirmed(null);
         setError(errorMessage(caught));
@@ -139,7 +162,8 @@ export function Checkout({ token }: { token: string }) {
 
   const expired =
     invoice?.status === 'unpaid' && new Date(invoice.expiresAt).getTime() <= Date.now();
-  const canCharge = invoice?.status === 'unpaid' && !expired && !reference && !unconfirmed;
+  const canCharge =
+    invoice?.status === 'unpaid' && !expired && !reference && !unconfirmed && !conflictNeedsRefresh;
 
   return (
     <div className="checkout-page">
@@ -242,6 +266,7 @@ export function Checkout({ token }: { token: string }) {
                         key={item.value}
                         value={item.value}
                         className={`method-option ${method === item.value ? 'selected' : ''}`}
+                        disabled={busy}
                         control={<Radio size="small" />}
                         label={
                           <span className="method-label">
@@ -273,7 +298,7 @@ export function Checkout({ token }: { token: string }) {
                     </Button>
                   </div>
                 </>
-              ) : unconfirmed ? (
+              ) : conflictNeedsRefresh ? null : unconfirmed ? (
                 <Button
                   variant="contained"
                   disabled={busy}
@@ -316,7 +341,7 @@ export function Checkout({ token }: { token: string }) {
                 disabled={busy}
                 onClick={() => void refresh()}
               >
-                Làm mới
+                {conflictNeedsRefresh ? 'Làm mới trạng thái' : 'Làm mới'}
               </Button>
             </section>
           </div>

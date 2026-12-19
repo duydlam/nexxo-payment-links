@@ -29,9 +29,4 @@ export class MockProviderService {
     if (!charge) throw new Error('Mock charge is missing');
     return { transactionId: charge.transaction_id, outcome: charge.outcome };
   }
-
-  async charge(attemptId: string, outcome: PaymentOutcome) {
-    await this.prepareCharge(attemptId, outcome);
-    return this.result(this.db.manager, attemptId);
-  }
 }

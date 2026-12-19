@@ -34,10 +34,10 @@ jobs:
         run: pnpm nx run-many -t lint --outputStyle=static --verbose
       - name: Test
         run: pnpm nx run-many -t test --outputStyle=static --verbose
-      - name: Test backend with isolated PostgreSQL and Redis
+      - name: Check API integration and web coverage
         run: |
           docker compose -f compose.test.yaml up -d --wait
-          pnpm test:integration
+          pnpm test:coverage
       - name: Remove disposable test services
         if: always()
         run: docker compose -f compose.test.yaml down --volumes

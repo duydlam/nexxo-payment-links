@@ -215,8 +215,10 @@ integration('Payment flow against PostgreSQL', () => {
   it('persists provider idempotency across a crash before receipt storage', async () => {
     const inv = await invoice();
     const a = await start(inv.token);
-    const original = await provider.charge(a.attempt.id, 'success');
-    const repeated = await provider.charge(a.attempt.id, 'fail');
+    await provider.prepareCharge(a.attempt.id, 'success');
+    const original = await provider.result(db.manager, a.attempt.id);
+    await provider.prepareCharge(a.attempt.id, 'fail');
+    const repeated = await provider.result(db.manager, a.attempt.id);
     expect(repeated).toEqual(original);
     await payments.handle(await claim(a.attempt.id));
     expect(
