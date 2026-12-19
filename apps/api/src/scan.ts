@@ -4,7 +4,7 @@ import { Queue, Worker } from 'bullmq';
 import type { DataSource } from 'typeorm';
 import type { PaymentService } from './payment/payment.service';
 import type { PaymentJob } from './payment/payment.types';
-import { audit, settings } from './shared';
+import { audit, redisDatabase, settings } from './shared';
 
 const logger = new Logger('PaymentScan');
 type Processor = Pick<PaymentService, 'handle' | 'recover' | 'refresh'>;
@@ -169,6 +169,7 @@ export async function startScheduler(
       port: Number(process.env.REDIS_PORT ?? 6379),
       username: process.env.REDIS_USERNAME || undefined,
       password: process.env.REDIS_PASSWORD || undefined,
+      db: redisDatabase(),
       maxRetriesPerRequest: null,
     },
   };

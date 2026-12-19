@@ -2,6 +2,7 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+import { redisDatabase } from '../shared';
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
@@ -14,6 +15,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       username: config.get<string>('REDIS_USERNAME') || undefined,
       password: config.get<string>('REDIS_PASSWORD') || undefined,
       keyPrefix: config.get<string>('REDIS_KEY_PREFIX') || undefined,
+      db: redisDatabase(),
       lazyConnect: true,
       maxRetriesPerRequest: 1,
     });
@@ -21,6 +23,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     await this.client.connect();
+    // ioredis can emit a SELECT error but still report a ready connection.
+    const db = this.client.options.db;
+    if (db) await this.client.select(db);
   }
 
   async ping(): Promise<void> {
