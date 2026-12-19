@@ -8,6 +8,14 @@ function integer(name: string, fallback: number, min = 1) {
     throw new Error('Invalid configuration for ' + name);
   return value;
 }
+export function redisDatabase() {
+  const value = process.env.REDIS_DB;
+  if (value === undefined) return process.env.NODE_ENV === 'production' ? 1 : 0;
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+    throw new Error('Invalid configuration for REDIS_DB');
+  return Number(value);
+}
+
 export function settings() {
   return {
     linkTtlMs: integer('PAYMENT_LINK_TTL_MS', 600000),

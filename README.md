@@ -41,6 +41,8 @@ Run `pnpm seed:local:clean` to remove the sample. Both commands can be repeated.
 
 ### Sign-in and trade-offs
 
+API sessions and BullMQ use the same Redis logical database. Production defaults to DB 1 and development to DB 0. Set `REDIS_DB` to override both processes together. The Redis account needs `SELECT` for nonzero databases. Retain the application key prefix for ACL isolation and drain or migrate active sessions before changing databases.
+
 Email and password keep the exercise self-contained. The API hashes passwords with Argon2id and a per-password salt. Signed JWTs carry a merchant and session ID. Redis allows only live sessions until JWT expiry. Logout removes the current session immediately. Other devices keep independent sessions. There is no refresh token.
 
 The requested localStorage bearer token is readable by scripts running in the page. An XSS bug could expose it. A production hardening pass would use an HttpOnly cookie with CSRF protection, enforce a strict content security policy, add throttling and address account enumeration on signup. The local mock deliberately lets the payer select the provider outcome. A real provider would need an authenticated integration and operational reconciliation. No refunds, partial charges, email delivery or live payment rails are included.

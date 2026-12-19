@@ -1,5 +1,9 @@
 // nexxo-fp: 8ee4f8a0
 import { randomBytes, randomUUID } from 'node:crypto';
+import Redis from 'ioredis';
+import { ConfigService } from '@nestjs/config';
+import { RedisService } from './redis/redis.service';
+import { redisDatabase } from './shared';
 import { beforeAll, afterAll, expect, it, vi } from 'vitest';
 import type { DataSource } from 'typeorm';
 import { PaymentService } from './payment/payment.service';
@@ -338,11 +342,30 @@ integration('Outbox leases and recovery', () => {
   });
 });
 
+it('defaults both clients to DB 1 only in production and validates overrides', () => {
+  try {
+    vi.stubEnv('REDIS_DB', undefined);
+    vi.stubEnv('NODE_ENV', 'development');
+    expect(redisDatabase()).toBe(0);
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(redisDatabase()).toBe(1);
+    vi.stubEnv('REDIS_DB', '0');
+    expect(redisDatabase()).toBe(0);
+    for (const value of ['', '-1', '1.1', 'abc', '9007199254740992']) {
+      vi.stubEnv('REDIS_DB', value);
+      expect(() => redisDatabase()).toThrow('REDIS_DB');
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 integration('BullMQ replicas', () => {
   it('upserts one schedule, a second worker takes a different tick while the first is blocked', async () => {
     vi.stubEnv('REDIS_HOST', '127.0.0.1');
     vi.stubEnv('REDIS_PORT', '16389');
     vi.stubEnv('PAYMENT_SCAN_INTERVAL_MS', '150');
+    vi.stubEnv('REDIS_DB', '1');
     const namespace = randomUUID();
     let resume!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -355,13 +378,28 @@ integration('BullMQ replicas', () => {
     };
     const a = await startScheduler(run('a'), namespace);
     const b = await startScheduler(run('b'), namespace);
+    const sessions = new RedisService(new ConfigService({ REDIS_KEY_PREFIX: namespace }));
+    const control = new Redis({ host: '127.0.0.1', port: 16389 });
+    const sid = randomUUID();
     try {
       await expect.poll(() => starts.size, { timeout: 4000 }).toBe(2);
       expect(await a.queue.getJobSchedulers()).toHaveLength(1);
+      await sessions.onModuleInit();
+      await sessions.setSession(sid, 'fixture', Math.floor(Date.now() / 1000) + 60);
+      const session = namespace + 'merchant-session:' + sid;
+      const schedule = a.queue.toKey('repeat');
+      expect(await control.exists(session, schedule)).toBe(0);
+      await control.select(1);
+      expect(await control.get(session)).toBe('fixture');
+      expect(await control.zcard(schedule)).toBe(1);
+      await sessions.deleteSession(sid);
+      expect(await control.exists(session)).toBe(0);
       const active = await a.queue.getActive();
       expect(new Set(active.map((j) => j.id)).size).toBe(2);
     } finally {
       resume();
+      control.disconnect();
+      await sessions.onModuleDestroy();
       await a.queue.removeJobScheduler('scan');
       await Promise.all([a.worker.close(), b.worker.close()]);
       await a.queue.obliterate({ force: true });
