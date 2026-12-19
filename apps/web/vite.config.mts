@@ -17,9 +17,6 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_API_BASE_URL': JSON.stringify(
         env.VITE_API_BASE_URL || 'http://localhost:3000/api',
       ),
-      'import.meta.env.VITE_AUTH_DEMO_ENABLED': JSON.stringify(
-        env.VITE_AUTH_DEMO_ENABLED || 'false',
-      ),
     },
     server: { port: 4200, host: '0.0.0.0' },
     preview: { port: 4300, host: '0.0.0.0' },
@@ -33,7 +30,14 @@ export default defineConfig(({ mode }) => {
       setupFiles: ['./src/test-setup.ts'],
       include: ['{src,tests}/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
       reporters: ['default'],
-      coverage: { reportsDirectory: './test-output/vitest/coverage', provider: 'v8' as const },
+      coverage: {
+        include: ['src/**/*.{ts,tsx}'],
+        exclude: ['**/*.{spec,test}.*', '**/*.d.ts', 'src/test-setup.ts'],
+        thresholds: { lines: 80, statements: 77, branches: 73, functions: 75 },
+        reporter: ['text', 'html'],
+        reportsDirectory: './test-output/vitest/coverage',
+        provider: 'v8' as const,
+      },
     },
   };
 });

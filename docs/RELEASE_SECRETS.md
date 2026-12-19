@@ -45,4 +45,15 @@ The restricted SSH user invokes the root-owned sudo wrapper, which calls the ser
 - Five Waterbase SSH secrets are configured, with the dedicated key and host fingerprint kept out of logs and repository files.
 - Both GHCR packages are private. The K3s `ghcr-pull` secret successfully pulled both packages.
 - Cloudflare Tunnel routes `nexxo-payment-links.waterbase.io.vn` to the web Service. This hostname currently serves the deployed platform scaffold.
-- Before deploying the JWT module, add a unique strong `JWT_SECRET` to the API runtime Kubernetes Secret and keep `AUTH_DEMO_ENABLED=false`. Do not use the local template value in production.
+- Keep a unique strong `JWT_SECRET` in the API runtime Kubernetes Secret. Do not use the local template value in production.
+
+## Required before the first Payment Links rollout
+
+The existing two-image SSH contract stays in place. The branch includes the migration and worker hook. A branch push does not install server-owned scripts or change Redis permissions.
+
+1. Review and install [prepare-worker.sh](../deploy/prepare-worker.sh) and [worker.yaml](../deploy/worker.yaml) alongside the server-owned `deploy.sh` under `/opt/waterbase/deploy/nexxo-payment-links`. Keep all three owned by root and non-writable by the SSH account.
+2. Verify `prod` has the referenced runtime, Redis and image-pull Secrets. The API and worker must share database, Redis key prefix and clock settings. Check the scoped Redis ACL with a disposable scheduler, including BullMQ script execution, queue data structures, blocking operations and Redis client metadata. The old ping-only check cannot certify these operations. Keep the application's key namespace isolated.
+3. After validating both immutable image arguments and before updating API or web, call `bash /opt/waterbase/deploy/nexxo-payment-links/prepare-worker.sh "$1"` from the server deployment script. Stop on a non-zero exit. The hook waits for migration completion, then rolls the independent worker Deployment using the API image.
+4. Confirm the worker can advance the recurring schedule, HTTP readiness passes and a test checkout reaches a final state. If any check fails, stop the rollout. Keep the previous image pair for rollback and check schema compatibility first. Never drop the payment tables as part of image rollback.
+
+For a standalone production-like Docker environment, supply private values based on `.env.production.example` and run `docker compose --env-file .env.production -f compose.production.yaml up --build -d --wait`. Use `VITE_API_BASE_URL=/api` behind the same-origin proxy. The local development seed is disabled.

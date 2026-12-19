@@ -75,3 +75,4 @@ credentials.json
 .aws/
 .ssh/
 agent-log/*.local.md
+apps/*/test-output/

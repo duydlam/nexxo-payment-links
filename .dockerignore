@@ -9,3 +9,4 @@ node_modules
 apps/*/dist
 coverage
 evidence
+apps/*/test-output/

@@ -25,9 +25,19 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   async ping(): Promise<void> {
     const response = await this.client.ping();
-    if (response !== 'PONG') {
-      throw new Error('Redis health check failed');
-    }
+    if (response !== 'PONG') throw new Error('Redis health check failed');
+  }
+
+  async setSession(sessionId: string, merchantId: string, expiresAt: number): Promise<void> {
+    await this.client.set('merchant-session:' + sessionId, merchantId, 'EXAT', expiresAt);
+  }
+
+  getSession(sessionId: string): Promise<string | null> {
+    return this.client.get('merchant-session:' + sessionId);
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.client.del('merchant-session:' + sessionId);
   }
 
   async onModuleDestroy(): Promise<void> {
