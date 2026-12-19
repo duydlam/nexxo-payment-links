@@ -1,30 +1,45 @@
 # nexxo-fp: 7748ccb3
 name: nexxo-payment-links
+x-backend: &backend
+  image: ${COMPOSE_PROJECT_NAME}-api:latest
+  environment:
+    NODE_ENV: development
+    LOCAL_SEED: enabled
+    PORT: 3000
+    PAYMENT_LINK_TTL_MS: ${PAYMENT_LINK_TTL_MS:-600000}
+    MOCK_PROVIDER_DELAY_MS: ${MOCK_PROVIDER_DELAY_MS:-5000}
+    PAYMENT_TIMEOUT_MS: ${PAYMENT_TIMEOUT_MS:-30000}
+    PAYMENT_SCAN_INTERVAL_MS: ${PAYMENT_SCAN_INTERVAL_MS:-5000}
+    OUTBOX_LEASE_MS: ${OUTBOX_LEASE_MS:-15000}
+    OUTBOX_MAX_RETRIES: ${OUTBOX_MAX_RETRIES:-3}
+    OUTBOX_BACKOFF_MS: ${OUTBOX_BACKOFF_MS:-5000}
+    OUTBOX_BACKOFF_FACTOR: ${OUTBOX_BACKOFF_FACTOR:-2}
+    OUTBOX_MAX_RECOVERIES: ${OUTBOX_MAX_RECOVERIES:-3}
+    OUTBOX_RECOVERY_MS: ${OUTBOX_RECOVERY_MS:-60000}
+    JWT_TTL_SECONDS: ${JWT_TTL_SECONDS:-3600}
+    FRONTEND_ORIGIN: http://localhost:4200
+    JWT_SECRET: ${JWT_SECRET:-local-only-change-this-secret-before-any-public-use-1234567890}
+    DB_HOST: postgres
+    DB_PORT: 5432
+    DB_USER: nexxo_local
+    DB_PASSWORD: nexxo_local_password
+    DB_NAME: nexxo_local
+    REDIS_HOST: redis
+    REDIS_PORT: 6379
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
 services:
   api:
+    <<: *backend
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    environment:
-      NODE_ENV: development
-      PORT: 3000
-      FRONTEND_ORIGIN: http://localhost:4200
-      AUTH_DEMO_ENABLED: ${AUTH_DEMO_ENABLED:-true}
-      JWT_SECRET: ${JWT_SECRET:-local-only-change-this-secret-before-any-public-use-1234567890}
-      DB_HOST: postgres
-      DB_PORT: 5432
-      DB_USER: nexxo_local
-      DB_PASSWORD: nexxo_local_password
-      DB_NAME: nexxo_local
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
     ports:
-      - '3000:3000'
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      - '127.0.0.1:3000:3000'
     healthcheck:
       test:
         [
@@ -37,16 +52,18 @@ services:
       timeout: 3s
       retries: 5
       start_period: 20s
-    restart: unless-stopped
+  worker:
+    <<: *backend
+    pull_policy: never
+    command: [node, apps/api/dist/main.js, worker]
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
       args:
-        VITE_API_BASE_URL: http://localhost:3000/api
-        VITE_AUTH_DEMO_ENABLED: ${VITE_AUTH_DEMO_ENABLED:-true}
+        VITE_API_BASE_URL: /api
     ports:
-      - '4200:80'
+      - '127.0.0.1:4200:80'
     environment:
       API_SERVICE_HOST: api
     depends_on:
@@ -60,7 +77,7 @@ services:
       POSTGRES_PASSWORD: nexxo_local_password
       POSTGRES_DB: nexxo_local
     ports:
-      - '5432:5432'
+      - '127.0.0.1:5432:5432'
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
@@ -72,7 +89,7 @@ services:
   redis:
     image: redis:8-alpine
     ports:
-      - '6379:6379'
+      - '127.0.0.1:6379:6379'
     volumes:
       - redis-data:/data
     command: ['redis-server', '--appendonly', 'yes']

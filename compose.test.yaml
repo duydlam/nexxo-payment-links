@@ -1,0 +1,22 @@
+# nexxo-fp: a07a7d46
+name: nexxo-integration
+services:
+  postgres:
+    image: postgres:latest
+    environment:
+      POSTGRES_USER: nexxo_test
+      POSTGRES_PASSWORD: test_only
+    ports: ['127.0.0.1:15489:5432']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U nexxo_test']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  redis:
+    image: redis:8-alpine
+    ports: ['127.0.0.1:16389:6379']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 3s
+      retries: 15

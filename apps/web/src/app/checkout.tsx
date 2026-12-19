@@ -1,0 +1,330 @@
+// nexxo-fp: 5621d30d
+
+import { useEffect, useState } from 'react';
+import {
+  Alert,
+  Button,
+  CircularProgress,
+  Radio,
+  RadioGroup,
+  FormControlLabel,
+} from '@mui/material';
+import CreditCardOutlined from '@mui/icons-material/CreditCardOutlined';
+import AccountBalanceOutlined from '@mui/icons-material/AccountBalanceOutlined';
+import QrCode2Rounded from '@mui/icons-material/QrCode2Rounded';
+import AccountBalanceWalletOutlined from '@mui/icons-material/AccountBalanceWalletOutlined';
+import RefreshRounded from '@mui/icons-material/RefreshRounded';
+import ShieldOutlined from '@mui/icons-material/ShieldOutlined';
+import LinkOffRounded from '@mui/icons-material/LinkOffRounded';
+import CheckCircleOutlineRounded from '@mui/icons-material/CheckCircleOutlineRounded';
+import HourglassEmptyRounded from '@mui/icons-material/HourglassEmptyRounded';
+import {
+  errorMessage,
+  formatDate,
+  idempotency,
+  newKey,
+  publicApi,
+  uncertain,
+  type ChargeInput,
+  type ChargeResult,
+  type PaymentMethod,
+  type PublicInvoice,
+} from './api';
+import { formatAmount } from './money';
+import { Brand, StatusChip } from './ui';
+
+const methods = [
+  { value: 'card', label: 'Credit/Debit Card', icon: <CreditCardOutlined /> },
+  { value: 'bank', label: 'Bank Transfer', icon: <AccountBalanceOutlined /> },
+  { value: 'qr', label: 'QR Code', icon: <QrCode2Rounded /> },
+  { value: 'wallet', label: 'E-Wallet', icon: <AccountBalanceWalletOutlined /> },
+] as const;
+
+const invalidMessage = 'Payment link không tồn tại hoặc không hợp lệ';
+
+export function Checkout({ token }: { token: string }) {
+  const [invoice, setInvoice] = useState<PublicInvoice | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [invalid, setInvalid] = useState(false);
+  const [error, setError] = useState('');
+  const [failure, setFailure] = useState(false);
+  const [method, setMethod] = useState<PaymentMethod>('card');
+  const [reference, setReference] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<{ key: string; input: ChargeInput } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!/^[a-f0-9]{64}$/.test(token)) {
+      setInvalid(true);
+      setLoading(false);
+      return;
+    }
+    publicApi
+      .get<PublicInvoice>(`/public/${token}`)
+      .then(({ data }) => {
+        if (active) setInvoice(data);
+      })
+      .catch((caught: unknown) => {
+        if (!active) return;
+        if ((caught as { response?: { status?: number } }).response?.status === 404)
+          setInvalid(true);
+        else setError(errorMessage(caught));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  async function refresh() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setFailure(false);
+    try {
+      if (reference) {
+        const { data } = await publicApi.get<ChargeResult>(
+          `/public/${token}/attempts/${encodeURIComponent(reference)}`,
+        );
+        setInvoice(data.invoice);
+        if (data.status !== 'pending') {
+          setReference(null);
+          if (
+            data.status === 'failed' &&
+            (data.invoice.status === 'unpaid' || data.invoice.status === 'expired')
+          )
+            setFailure(true);
+        }
+      } else {
+        const { data } = await publicApi.get<PublicInvoice>(`/public/${token}`);
+        setInvoice(data);
+      }
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function charge(request: { key: string; input: ChargeInput }) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setFailure(false);
+    try {
+      const { data } = await publicApi.post<ChargeResult>(
+        `/public/${token}/charge`,
+        request.input,
+        idempotency(request.key),
+      );
+      setUnconfirmed(null);
+      setInvoice(data.invoice);
+      setReference(data.status === 'succeeded' ? null : data.reference);
+    } catch (caught) {
+      const status = (caught as { response?: { status?: number } }).response?.status;
+      if (uncertain(caught) || status === 429) {
+        setUnconfirmed(request);
+        setError('Mất kết nối. Chưa xác định được kết quả thanh toán.');
+      } else {
+        setUnconfirmed(null);
+        setError(errorMessage(caught));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const expired =
+    invoice?.status === 'unpaid' && new Date(invoice.expiresAt).getTime() <= Date.now();
+  const canCharge = invoice?.status === 'unpaid' && !expired && !reference && !unconfirmed;
+
+  return (
+    <div className="checkout-page">
+      <header className="checkout-header">
+        <Brand />
+        <span className="secure-pill">
+          <ShieldOutlined fontSize="small" /> Thanh toán mô phỏng
+        </span>
+      </header>
+      <main className="checkout-main">
+        {loading ? (
+          <div className="checkout-message">
+            <CircularProgress size={30} />
+            <p>Đang tải payment link…</p>
+          </div>
+        ) : invalid ? (
+          <div className="checkout-message">
+            <div className="empty-icon">
+              <LinkOffRounded />
+            </div>
+            <h1>{invalidMessage}</h1>
+          </div>
+        ) : !invoice ? (
+          <div className="checkout-message">
+            <Alert severity="error">{error || invalidMessage}</Alert>
+            <Button
+              startIcon={<RefreshRounded />}
+              variant="outlined"
+              onClick={() => void refresh()}
+              disabled={busy}
+            >
+              Làm mới
+            </Button>
+          </div>
+        ) : (
+          <div className="checkout-card">
+            <section className="checkout-summary">
+              <div className="summary-pattern" aria-hidden="true" />
+              <div className="summary-content">
+                <div className="story-kicker">
+                  <span className="kicker-line" /> PAYMENT LINK
+                </div>
+                <p className="summary-caption">Số tiền thanh toán</p>
+                <h1 className="checkout-amount">
+                  {formatAmount(invoice.amount, invoice.currency)}
+                </h1>
+                <div className="summary-divider" />
+                <dl className="summary-list">
+                  <div>
+                    <dt>Merchant</dt>
+                    <dd>{invoice.merchantName}</dd>
+                  </div>
+                  <div>
+                    <dt>Mô tả khoản thu</dt>
+                    <dd>{invoice.description}</dd>
+                  </div>
+                  <div>
+                    <dt>Loại tiền</dt>
+                    <dd>{invoice.currency}</dd>
+                  </div>
+                  <div>
+                    <dt>Hạn thanh toán</dt>
+                    <dd>{formatDate(invoice.expiresAt)}</dd>
+                  </div>
+                  <div>
+                    <dt>Trạng thái</dt>
+                    <dd>
+                      <StatusChip status={expired ? 'expired' : invoice.status} />
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </section>
+            <section className="checkout-actions">
+              <div className="section-kicker">
+                <span className="kicker-dot" /> THANH TOÁN
+              </div>
+              <h2>{canCharge ? 'Phương thức thanh toán' : 'Trạng thái thanh toán'}</h2>
+              {canCharge && (
+                <p className="checkout-intro">
+                  Chọn phương thức và kết quả mô phỏng cho yêu cầu này.
+                </p>
+              )}
+              {error && <Alert severity="error">{error}</Alert>}
+              {failure && (
+                <Alert severity="error">
+                  Thanh toán thất bại. Bạn có thể thử lại nếu link còn hạn.
+                </Alert>
+              )}
+              {canCharge ? (
+                <>
+                  <RadioGroup
+                    value={method}
+                    onChange={(event) => setMethod(event.target.value as PaymentMethod)}
+                    className="method-grid"
+                    aria-label="Phương thức thanh toán"
+                  >
+                    {methods.map((item) => (
+                      <FormControlLabel
+                        key={item.value}
+                        value={item.value}
+                        className={`method-option ${method === item.value ? 'selected' : ''}`}
+                        control={<Radio size="small" />}
+                        label={
+                          <span className="method-label">
+                            <span className="method-icon">{item.icon}</span>
+                            {item.label}
+                          </span>
+                        }
+                      />
+                    ))}
+                  </RadioGroup>
+                  <div className="charge-buttons">
+                    <Button
+                      variant="contained"
+                      disabled={busy}
+                      onClick={() =>
+                        void charge({ key: newKey(), input: { method, outcome: 'success' } })
+                      }
+                    >
+                      Charge Success
+                    </Button>
+                    <Button
+                      variant="outlined"
+                      disabled={busy}
+                      onClick={() =>
+                        void charge({ key: newKey(), input: { method, outcome: 'fail' } })
+                      }
+                    >
+                      Charge Fail
+                    </Button>
+                  </div>
+                </>
+              ) : unconfirmed ? (
+                <Button
+                  variant="contained"
+                  disabled={busy}
+                  onClick={() => void charge(unconfirmed)}
+                >
+                  Thử gửi lại
+                </Button>
+              ) : (
+                <div className="checkout-state">
+                  {invoice.status === 'paid' ? (
+                    <>
+                      <CheckCircleOutlineRounded />
+                      <strong>Đã thanh toán</strong>
+                      <span>Hóa đơn đã được thanh toán.</span>
+                    </>
+                  ) : invoice.status === 'pending' ||
+                    (reference && !expired && invoice.status === 'unpaid') ? (
+                    <>
+                      <HourglassEmptyRounded />
+                      <strong>Đang xử lý</strong>
+                      <span>Bấm Làm mới để kiểm tra kết quả.</span>
+                    </>
+                  ) : (
+                    <>
+                      <HourglassEmptyRounded />
+                      <strong>
+                        {expired || invoice.status === 'expired'
+                          ? 'Link đã hết hạn'
+                          : 'Link đã hủy'}
+                      </strong>
+                      <span>Link này không thể nhận thêm thanh toán.</span>
+                    </>
+                  )}
+                </div>
+              )}
+              <Button
+                className="refresh-checkout"
+                variant="outlined"
+                startIcon={<RefreshRounded />}
+                disabled={busy}
+                onClick={() => void refresh()}
+              >
+                Làm mới
+              </Button>
+            </section>
+          </div>
+        )}
+      </main>
+      <footer className="checkout-footer">
+        <ShieldOutlined fontSize="small" /> Nexxo Payment Links
+      </footer>
+    </div>
+  );
+}

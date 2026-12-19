@@ -1,53 +1,88 @@
 <!-- nexxo-fp: 045afdee -->
 
-# Nexxo Payment Links technical test — platform scaffold
+# Nexxo Payment Links
 
-This repository is released under the MIT License in `LICENSE`. It contains the platform foundation for a small fintech app. The selected topic is Payment Links, while payment-link, invoice, merchant, and money-movement behavior is intentionally left unimplemented. JWT support is a small authentication-context scaffold, not a production user/account system.
+A merchant creates an immutable invoice, shares a link and sees the outcome of a simulated payment. Anyone with the link can pay without signing up. This [MIT-licensed](LICENSE) technical test uses a mock provider. It never collects card details or moves real money.
 
-## Stack
+[Local verification and screenshots](docs/ACCEPTANCE.md) · [Requirements](requirements.md) · [Design](solution.md) · [Implementation plan](implementation-plan.md) · [Release contract](docs/RELEASE_SECRETS.md)
 
-- Nx integrated monorepo with `apps/api` and `apps/web`
-- NestJS REST API with global request validation, TypeORM/PostgreSQL wiring, and an ioredis Redis client
-- React, MUI, and Axios frontend
-- Dockerfiles for both apps and Docker Compose for PostgreSQL, Redis, API, and web
-- pnpm, ESLint with typescript-eslint, Prettier, commitlint, lint-staged, and Husky
-- GitHub Actions checks for formatting, lint, tests, typechecks, and production builds
+## Run locally
 
-## Start locally
+With Docker and Compose v2 installed, run this command from the repository root.
 
-Prerequisites are Docker with Compose v2. `docker compose up --build` starts the stack. Open <http://localhost:4200>. The page calls `GET http://localhost:3000/api/health` through Axios and displays PostgreSQL and Redis status. The local-only JWT panel gets a short-lived demo token and calls the protected request-context endpoint. PostgreSQL and Redis use static local-only values in `compose.yaml` and persistent named volumes.
+```sh
+docker compose up --build
+```
 
-Demo auth is enabled only in local Compose configuration. The API also rejects demo-token issuance whenever `NODE_ENV=production`. `GET /api/auth/context` requires `Authorization: Bearer <token>` and returns the dummy identity injected into the request. The frontend holds the token in memory and never displays its value.
+Open [the merchant workspace](http://localhost:4200). Nginx proxies `/api` to NestJS. PostgreSQL and Redis use local-only credentials and persistent volumes. The API and the BullMQ worker start independently from one image. Both wait for a serialized, transactional schema migration. A new database starts empty. [Readiness](http://localhost:4200/api/health) checks PostgreSQL and Redis. [Liveness](http://localhost:4200/api/health/live) checks the API process.
 
-To run the apps from the host instead, copy `apps/api/.env.example` to `apps/api/.env` and `apps/web/.env.example` to `apps/web/.env`, start the data services with `docker compose up -d postgres redis`, then use `pnpm nx serve api` and `pnpm nx dev web` in separate terminals. Each app loads its own dotenv file. The repository-root `.env` is also accepted as a shared fallback by both apps.
+1. Choose **Đăng ký**. Enter a display name, email and a test password of 8 to 128 characters.
+2. Choose **Tạo hóa đơn**. Enter a description and an amount such as `1234.50` USD. Copy the link with **Sao chép link**. Open it in a private tab.
+3. Select a method and choose **Charge Fail**. The page stays pending until you press **Làm mới**. With the defaults, allow about 5 to 10 seconds for the worker. Only the submitting page shows the failure.
+4. Switch to another method and choose **Charge Success**. Refresh the checkout and merchant list manually. Both should show `paid`. A new attempt cannot be started on a paid invoice.
+5. Try `0.00` USD or `0` VND. The invoice starts paid and keeps a viewable link. Cancel a separate unpaid invoice from its row menu.
 
-## Checks
+![Merchant workspace with USD and VND invoices](evidence/payment-links/merchant.png)
+
+### Optional local reconciliation data
+
+With the local stack running, run `pnpm seed:local` from the repository root. Sign in as `seed@example.test` with the public test password `Nexxo-local-seed-2026!`. Open **Đối soát** to inspect a Late Success and a Potential Duplicate Payment. These are read-only fixtures. The provider classification tests use independent data.
+
+Run `pnpm seed:local:clean` to remove the sample. Both commands can be repeated. The seed records its own IDs and preserves a sample merchant if you created additional invoices under it. An existing unmarked account is never overwritten. Never reuse the test password. The commands require the development Compose profile, local database name and explicit local seed flag. Startup and migrations do not seed data.
+
+## What protects a payment
+
+- **Money.** React converts ordinary decimal strings into minor units using integer arithmetic. Nest validates a digit string, converts through `BigInt` and writes PostgreSQL `BIGINT`. The API round trips strings. USD has two minor digits, VND has none. Extra zeroes are safe. Fractional minor units, negative numbers, exponential notation and overflow are rejected.
+- **Access.** The public URL carries a random 256-bit capability. Forwarding it grants checkout access. Public reads expose six invoice fields. An opaque attempt reference lets the submitting tab check its own result. A separate Axios instance sends no merchant credentials. Management queries include the authenticated merchant ID.
+- **Retries.** Each create or charge sends an `Idempotency-Key`. Invoice keys are scoped by merchant. Payment keys are global. PostgreSQL locks the key and invoice, compares a digest of the command and records its decision. A matching retry replays the original result even if another attempt has since paid the invoice. A different command using the same key is refused. A new intentional attempt gets a fresh key. A separate state machine and partial unique index prevent overlapping attempts and multiple successes.
+- **Timing.** The link must be valid at backend admission. The timeout starts with attempt creation. A success received strictly before the timeout can pay an invoice after link expiry. Results at or beyond the timeout cannot change the final decision. Receipts are persisted before settlement and ordered by receipt time and PostgreSQL sequence. Duplicate deliveries are audited. Late and potentially duplicate successes have distinct reconciliation entries.
+- **Recovery.** PostgreSQL stores two Outbox rows per accepted charge in the same transaction as the attempt. One recurring BullMQ schedule wakes workers. Workers claim rows with `FOR UPDATE SKIP LOCKED`, use expiring claims, and call the shared business service. The mock provider uses the attempt ID for charge deduplication. A stored response survives a process restart. A worker or API read can recover a stalled payment. Exhausted automatic recovery leaves failed work for manual investigation.
+- **Audit.** State changes, retries, rejected commands, receipts and reconciliation decisions are traceable in PostgreSQL. The public page and merchant screens do not expose the internal event stream.
+
+### Sign-in and trade-offs
+
+Email and password keep the exercise self-contained. The API hashes passwords with Argon2id and a per-password salt. Signed JWTs carry a merchant and session ID. Redis allows only live sessions until JWT expiry. Logout removes the current session immediately. Other devices keep independent sessions. There is no refresh token.
+
+The requested localStorage bearer token is readable by scripts running in the page. An XSS bug could expose it. A production hardening pass would use an HttpOnly cookie with CSRF protection, enforce a strict content security policy, add throttling and address account enumeration on signup. The local mock deliberately lets the payer select the provider outcome. A real provider would need an authenticated integration and operational reconciliation. No refunds, partial charges, email delivery or live payment rails are included.
+
+## Configuration
+
+Nest loads dotenv configuration through ConfigModule. Vite loads the web settings at build time. Compose supplies defaults and accepts overrides from the shell or a local `.env`. Use the tracked example files as templates. Keep private configuration out of Git. Restart with `docker compose up -d --build` after edits.
+
+| Setting                                    |   Default | Effect                                      |
+| ------------------------------------------ | --------: | ------------------------------------------- |
+| PAYMENT_LINK_TTL_MS                        |    600000 | Lifetime of new invoices                    |
+| MOCK_PROVIDER_DELAY_MS                     |      5000 | Earliest delivery for new attempts          |
+| PAYMENT_TIMEOUT_MS                         |     30000 | Exclusive success deadline for new attempts |
+| PAYMENT_SCAN_INTERVAL_MS                   |      5000 | Recurring worker interval                   |
+| OUTBOX_LEASE_MS                            |     15000 | Claim lifetime                              |
+| OUTBOX_MAX_RETRIES                         |         3 | Technical retries including crash takeovers |
+| OUTBOX_BACKOFF_MS / OUTBOX_BACKOFF_FACTOR  |  5000 / 2 | Initial backoff and multiplier              |
+| OUTBOX_MAX_RECOVERIES / OUTBOX_RECOVERY_MS | 3 / 60000 | Recovery budget and delay                   |
+| JWT_TTL_SECONDS                            |      3600 | Session lifetime                            |
+
+To exercise late success, set `MOCK_PROVIDER_DELAY_MS=40000` with the default timeout and restart. Create a new payment and choose success. Refresh after 30 seconds and check reconciliation after the delayed delivery. Restore the defaults afterwards. Existing invoices and attempts retain their original times.
+
+## Development and checks
+
+Use Node 22 and the pinned pnpm version from `package.json`. Nx orchestrates React/MUI, NestJS, TypeORM, Vitest, ESLint and builds. Husky runs lint-staged and commitlint.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm nx format:check --all
-pnpm nx run-many -t lint test typecheck build
+pnpm format:check
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+docker compose -f compose.test.yaml up -d --wait
+pnpm test:integration
+docker compose -f compose.test.yaml down -v
 ```
 
-Commit hooks format and lint staged files and validate conventional commit messages. Nx/Vitest tests cover health indicators, JWT authorization and request context, and the UI request flow. They do not evaluate payment correctness or production user authentication.
+The regular test target skips suites requiring external services. The separate integration command requires a disposable PostgreSQL instance on loopback port 15489 and Redis on 16389. Each backend suite creates and drops its own database. With the full local application running, `node --test apps/api/tests/http.mjs` checks the HTTP contract and actual worker using synthetic accounts. It creates persistent local test invoices. Chrome inspection is manual. CI runs the quality checks, integration suite and Compose HTTP check.
 
-## Production configuration
+## Delivery and agent review
 
-`compose.production.yaml` builds the same two app images and adds PostgreSQL and password-protected Redis with persistent volumes. Copy `.env.production.example` to `.env.production`, replace every placeholder with unique secrets and real public URLs, then run `docker compose --env-file .env.production -f compose.production.yaml up --build -d` on the target host. The web URL is served on `WEB_PORT` and the API must be reachable at `VITE_API_BASE_URL`. Production requires a strong `JWT_SECRET`, keeps `AUTH_DEMO_ENABLED=false`, and builds the web app with `VITE_AUTH_DEMO_ENABLED=false`.
+[GitHub Actions](.github/workflows/ci.yml) checks branches and PRs. The [main release](.github/workflows/release.yml) publishes immutable private GHCR images and invokes the restricted Waterbase SSH wrapper. See the [production prerequisites](docs/RELEASE_SECRETS.md) before merging. The deployment target is [nexxo-payment-links.waterbase.io.vn](https://nexxo-payment-links.waterbase.io.vn). A draft PR does not change that environment.
 
-The current Waterbase K3s runtime Secret must contain `JWT_SECRET` before deploying an API image that imports `AuthModule`. Keep the dummy local value out of production, and do not enable demo-token issuance in a production environment. Configure the Kubernetes liveness probe to use `/api/health/live`; use `/api/health` for readiness so dependency outages do not trigger unnecessary API restarts.
-
-This is a portable container configuration. It does not configure a VPS, image registry, domain, TLS/reverse proxy, backups, monitoring, or production secrets management. Those require the hosting details. `postgres:latest` is used to meet the requested stable-latest setup. Pin a tested Postgres major before operating a persistent production database.
-
-## Decisions and limitations
-
-- TSLint is deprecated and incompatible with the current TypeScript/Nx stack. This scaffold uses ESLint and typescript-eslint.
-- TypeORM schema synchronization and automatic migrations are disabled. No application entities or migrations are included.
-- The API enables Nest `ValidationPipe` with transformation, whitelisting, and rejection of unexpected fields.
-- Redis is connected at API startup. No application cache policy is implemented yet.
-- `.env.production.example` contains placeholders only. Never commit real `.env` files.
-- No production identity store, money model, payment provider, idempotency, audit ledger, or payment workflow is included.
-
-## Agent instructions and evaluation
-
-`AGENTS.md` contains the candidate code and file fingerprint, task log, and commit-message rules required by the brief. `agent-log/` records setup work. The first human step-in was choosing a portable production Compose layout while leaving VPS deployment unset because no host, registry, or domain was supplied. `docs/SETUP_CHECKLIST.md` tracks the setup audit.
+Three parallel GPT-6 Luna agents owned merchant/auth, payment processing and the UI. The lead defined the API contract and schema, implemented the scheduler and integration checks, and checked the results independently. Docker exposed a JWT dependency missing from the merchant module. Browser inspection caught misaligned reconciliation IDs. Both were corrected and rechecked. Further reviews added deterministic boundary tests and late browser-session cases. See [agent logs](agent-log/) and [evaluation results](docs/ACCEPTANCE.md).

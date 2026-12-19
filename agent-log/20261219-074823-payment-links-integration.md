@@ -1,0 +1,10 @@
+<!-- nexxo-fp: c9b8f237 -->
+
+# Payment Links implementation and review
+
+- Tool and model used for integration were Codex / GPT-6. The three parallel agents ran GPT-6 Luna with high reasoning for merchant, payment and web. Two follow-up reviews added boundary and browser-session tests.
+- The task covered the agreed scope, parallel implementation, local verification, evidence and a draft PR for main. The branch starts from `b7e2b83`. No production release was requested at this stage.
+- Lead changes cover the workspace manifests and lockfile, Compose profiles, ignore rules, example settings, GitHub workflows, deployment hook, API module and entry point, shared key and audit helpers, schema, worker scan, test harness, validation filter and HTTP contract tests. Integration review refined the payment read snapshot, admission query, authentication settings, checkout copy, reconciliation CSS, Vite and Nginx config, plus expiry tests. See the merchant, payment and web logs for agent-owned paths.
+- Documentation includes README, the implementation checklist, release contract, [acceptance report](../docs/ACCEPTANCE.md), Chrome evidence in `evidence/payment-links` and this log. The earlier planning records accompany the feature.
+- Verification included a frozen install, Nx format, lint, typecheck, tests and builds, integration coverage on dedicated PostgreSQL and Redis instances, clean Compose startup and restart, mock payments over HTTP, a production Compose rehearsal, worker/API/Redis interruption checks, guards on seeding and repeated cleanup, and manual Chrome desktop and device emulation. Only synthetic local data was used. The server hook was checked locally. The SSH alias waterbase did not resolve, so the live server and Redis ACL are unverified.
+- The lead reviewed screenshots and path metadata, verified fingerprints and used redacted checks before publishing. Integration review fixed missing JWT module visibility and a table-cell layout bug. Browser automation and production rollout are outside the PR checks.

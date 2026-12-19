@@ -8,9 +8,7 @@ COPY apps/web/package.json apps/web/package.json
 RUN pnpm install --frozen-lockfile
 COPY . .
 ARG VITE_API_BASE_URL=http://localhost:3000/api
-ARG VITE_AUTH_DEMO_ENABLED=false
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
-ENV VITE_AUTH_DEMO_ENABLED=$VITE_AUTH_DEMO_ENABLED
 RUN pnpm nx build web
 
 FROM nginx:1.29-alpine AS runtime

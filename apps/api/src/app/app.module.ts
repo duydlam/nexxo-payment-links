@@ -2,7 +2,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { AuthModule } from '../auth/auth.module';
+import { MerchantModule } from '../merchant/merchant.module';
 import { HealthModule } from '../health/health.module';
 import { AppController } from './app.controller';
 import { RedisModule } from '../redis/redis.module';
@@ -12,7 +12,7 @@ import { RedisModule } from '../redis/redis.module';
     ConfigModule.forRoot({ isGlobal: true, envFilePath: ['apps/api/.env', '.env'] }),
     RedisModule,
     HealthModule,
-    AuthModule,
+    MerchantModule,
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({

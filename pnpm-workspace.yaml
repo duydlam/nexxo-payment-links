@@ -9,3 +9,4 @@ allowBuilds:
   nx: true
   '@swc/core': false
   esbuild: false
+  msgpackr-extract: false

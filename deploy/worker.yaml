@@ -1,0 +1,36 @@
+# nexxo-fp: cd747db7
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nexxo-payment-links-worker
+  namespace: prod
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: nexxo-payment-links-worker }
+  strategy:
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  minReadySeconds: 10
+  template:
+    metadata:
+      labels: { app: nexxo-payment-links-worker }
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets: [{ name: ghcr-pull }]
+      containers:
+        - name: worker
+          image: API_IMAGE_PLACEHOLDER
+          command: [node, apps/api/dist/main.js, worker]
+          env:
+            - { name: NODE_ENV, value: production }
+          envFrom:
+            - secretRef: { name: nexxo-payment-links-runtime }
+            - secretRef: { name: nexxo-payment-links-redis }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
