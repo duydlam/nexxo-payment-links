@@ -211,9 +211,10 @@ describe('public links', () => {
 
   it('does not offer payment for an unpaid link past its deadline', async () => {
     window.history.replaceState({}, '', `/pay/${token}`);
-    vi.spyOn(publicApi, 'get').mockResolvedValue(
-      ok({ ...invoice, expiresAt: '2000-01-01T00:00:00.000Z' }),
-    );
+    vi.spyOn(publicApi, 'get').mockResolvedValue({
+      data: { ...invoice, expiresAt: '2000-01-01T00:00:00.000Z' },
+      headers: { 'x-server-time': String(Date.parse('2000-01-01T00:00:01.000Z')) },
+    } as never);
     render(<App />);
     await screen.findByText('Link đã hết hạn');
     expect(screen.queryByRole('button', { name: 'Charge Success' })).toBeNull();

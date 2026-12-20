@@ -6,6 +6,8 @@ A merchant creates an immutable invoice, shares a link and sees the outcome of a
 
 [Verification and screenshots](docs/ACCEPTANCE.md) · [Requirements](requirements.md) · [Design](solution.md) · [Implementation plan](implementation-plan.md) · [Release contract](docs/RELEASE_SECRETS.md)
 
+[Try the live app](https://nexxo-payment-links.waterbase.io.vn/register) · [Production verification](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435)
+
 ## Run locally
 
 With Docker and Compose v2 installed, run this command from the repository root.
@@ -35,7 +37,7 @@ Run `pnpm seed:local:clean` to remove the sample. Both commands can be repeated.
 - **Money.** React converts ordinary decimal strings into minor units using integer arithmetic. Nest validates a digit string, converts through `BigInt` and writes PostgreSQL `BIGINT`. The API round trips strings. USD has two minor digits, VND has none. Extra zeroes are safe. Fractional minor units, negative numbers, exponential notation and overflow are rejected.
 - **Access.** The public URL carries a random 256-bit capability. Forwarding it grants checkout access. Public reads expose six invoice fields. An opaque attempt reference lets the submitting tab check its own result. A separate Axios instance sends no merchant credentials. Management queries include the authenticated merchant ID.
 - **Retries.** Each create or charge sends an `Idempotency-Key`. Invoice keys are scoped by merchant. Payment keys are global. PostgreSQL locks the key and invoice, compares a digest of the command and records its decision. A matching retry replays the original result even if another attempt has since paid the invoice. A different command using the same key is refused. A new intentional attempt gets a fresh key. A separate state machine and partial unique index prevent overlapping attempts and multiple successes.
-- **Timing.** The link must be valid at backend admission. The timeout starts with attempt creation. A success received strictly before the timeout can pay an invoice after link expiry. Results at or beyond the timeout cannot change the final decision. Receipts are persisted before settlement and ordered by receipt time and PostgreSQL sequence. Duplicate deliveries are audited. Late and potentially duplicate successes have distinct reconciliation entries.
+- **Timing.** The link must be valid at backend admission. The API registers a shared invoice lock before parsing a charge body. Expiry waits up to 250 ms for registration and then for admitted transactions. Requests arriving at or after expiry remain ineligible. The timeout starts with attempt creation. A success received strictly before the timeout can pay an invoice after link expiry. Results at or beyond the timeout cannot change the final decision. Receipts are persisted before settlement and ordered by receipt time and PostgreSQL sequence. Duplicate deliveries are audited. Late and potentially duplicate successes have distinct reconciliation entries.
 - **Recovery.** PostgreSQL stores two Outbox rows per accepted charge in the same transaction as the attempt. One recurring BullMQ schedule wakes workers. Workers claim rows with `FOR UPDATE SKIP LOCKED`, use expiring claims, and call the shared business service. The mock provider uses the attempt ID for charge deduplication. A stored response survives a process restart. A worker or API read can recover a stalled payment. Exhausted automatic recovery leaves failed work for manual investigation.
 - **Audit.** State changes, retries, rejected commands, receipts and reconciliation decisions are traceable in PostgreSQL. The public page and merchant screens do not expose the internal event stream.
 
@@ -46,6 +48,12 @@ API sessions and BullMQ use the same Redis logical database. Production defaults
 Email and password keep the exercise self-contained. The API hashes passwords with Argon2id and a per-password salt. Signed JWTs carry a merchant and session ID. Redis allows only live sessions until JWT expiry. Logout removes the current session immediately. Other devices keep independent sessions. There is no refresh token.
 
 The requested localStorage bearer token is readable by scripts running in the page. An XSS bug could expose it. A production hardening pass would use an HttpOnly cookie with CSRF protection, enforce a strict content security policy, add throttling and address account enumeration on signup. The local mock deliberately lets the payer select the provider outcome. A real provider would need an authenticated integration and operational reconciliation. No refunds, partial charges, email delivery or live payment rails are included.
+
+### Checkout timing
+
+Four dedicated database connections per API replica bound concurrent admissions. A full pool or registration exceeding 250 ms returns HTTP 503. A reserved request with an unfinished body times out after five seconds with HTTP 408. The payer can manually resend the original command with its original key. Keep API and database clocks synchronized.
+
+The checkout uses the API response header `X-Server-Time` and elapsed browser time. An idle unpaid link loses its charge buttons at the estimated deadline. The API makes the final decision. Pending payments continue through expiry and the payer refreshes manually.
 
 ## Configuration
 
@@ -87,7 +95,7 @@ The regular test target skips suites requiring external services. The separate i
 
 ## Delivery and agent review
 
-[GitHub Actions](.github/workflows/ci.yml) checks branches and PRs. The [main release](.github/workflows/release.yml) publishes immutable private GHCR images and invokes the restricted Waterbase SSH wrapper. See the [production prerequisites](docs/RELEASE_SECRETS.md) before merging. The deployment target is [nexxo-payment-links.waterbase.io.vn](https://nexxo-payment-links.waterbase.io.vn). The [last production check](https://github.com/duydlam/nexxo-payment-links/pull/2#issuecomment-7869964753) covers release 24792de. Branch builds stay local or in CI.
+[GitHub Actions](.github/workflows/ci.yml) checks branches and PRs. The [main release](.github/workflows/release.yml) publishes immutable private GHCR images and invokes the restricted Waterbase SSH wrapper. See the [production prerequisites](docs/RELEASE_SECRETS.md) before merging. The deployment target is [nexxo-payment-links.waterbase.io.vn](https://nexxo-payment-links.waterbase.io.vn). The [production check for PR #3](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435) covers release `9fc7547`. Later local changes are evaluated separately in the [acceptance report](docs/ACCEPTANCE.md).
 
 Three parallel GPT-6 Luna agents owned merchant/auth, payment processing and the UI. The lead defined the API contract and schema, implemented the scheduler and integration checks, and checked the results independently. Docker exposed a JWT dependency missing from the merchant module. Browser inspection caught misaligned reconciliation IDs. Both were corrected and rechecked. Further reviews added deterministic boundary tests and late browser-session cases. See [agent logs](agent-log/) and [evaluation results](docs/ACCEPTANCE.md).
 

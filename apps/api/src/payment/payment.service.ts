@@ -11,7 +11,12 @@ import { DataSource, EntityManager } from 'typeorm';
 import { isPublicToken, publicLinkNotFound } from '../merchant/public-token';
 import { audit, lock, requestKey, saveKey, settings } from '../shared';
 import { MockProviderService } from './mock-provider.service';
-import { PaymentAdmissionPool } from './payment-admission-pool';
+import {
+  registrationWait,
+  lockForCharge,
+  PaymentAdmissionPool,
+  type PaymentAdmission,
+} from './payment-admission-pool';
 import type {
   AttemptStatus,
   InvoiceStatus,
@@ -118,19 +123,11 @@ export class PaymentService {
     key: string | undefined,
     command: PaymentCommand,
     receivedAt?: Date,
+    admission?: PaymentAdmission,
   ): Promise<PaymentView> {
     const transact = this.admissionPool ?? this.db;
-    const decision = await transact.transaction(async (tx): Promise<Decision> => {
-      // Take the admission lock and observe the original invoice in one SQL
-      // statement. Expiry takes this lock exclusively before locking the row.
-      const [invoice] = isPublicToken(token)
-        ? await tx.query(
-            `SELECT i.*, m.display_name AS merchant_name, clock_timestamp() AS admitted_at,
-                pg_advisory_xact_lock_shared(hashtextextended('intake:' || i.id::text, 0))
-         FROM invoices i JOIN merchants m ON m.id=i.merchant_id WHERE i.token=$1`,
-            [token],
-          )
-        : [];
+    const decide = async (tx: EntityManager): Promise<Decision> => {
+      const invoice = admission?.invoice ?? (await lockForCharge(tx, token));
       if (!invoice) {
         await audit(tx, 'PAYMENT_REJECTED', {
           reason: 'invalid_link',
@@ -217,14 +214,14 @@ export class PaymentService {
       await audit(tx, 'PAYMENT_STARTED', {
         invoiceId,
         attemptId: id,
-        merchantId: invoice.merchant_id,
+        merchantId: current.merchant_id,
         details: {
           actor: 'payer',
           before: 'unpaid',
           after: 'pending',
           method: command.method,
-          amount: invoice.amount,
-          currency: invoice.currency,
+          amount: current.amount,
+          currency: current.currency,
         },
       });
       return {
@@ -233,16 +230,17 @@ export class PaymentService {
           reference,
           status: 'pending',
           invoice: {
-            merchantName: invoice.merchant_name,
-            description: invoice.description,
-            amount: invoice.amount,
-            currency: invoice.currency,
+            merchantName: current.merchant_name,
+            description: current.description,
+            amount: current.amount,
+            currency: current.currency,
             status: 'pending',
-            expiresAt: invoice.expires_at.toISOString(),
+            expiresAt: current.expires_at.toISOString(),
           },
         },
       };
-    });
+    };
+    const decision = admission ? await admission.run(decide) : await transact.transaction(decide);
 
     if ('rejection' in decision) {
       if (decision.rejection === 'invalid_link') throw publicLinkNotFound();
@@ -297,32 +295,45 @@ export class PaymentService {
 
   /** Refreshes an authorized invoice without calling the provider. */
   async refresh(invoiceId: string, source: 'api' | 'sweep' = 'api'): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      await lock(tx, `intake:${invoiceId}`);
-      const [pending] = await tx.query(
-        "SELECT id FROM attempts WHERE invoice_id = $1 AND status = 'pending'",
-        [invoiceId],
-      );
-      if (pending) await lock(tx, `receipt:${pending.id}`);
-      const invoice = await invoiceById(tx, invoiceId, true);
-      if (pending) {
-        await this.settleLocked(tx, invoice, pending.id, source);
-      } else if (invoice.status === 'unpaid' && (await databaseTime(tx)) >= invoice.expires_at) {
-        await tx.query("UPDATE invoices SET status = 'expired' WHERE id = $1", [invoiceId]);
-        await audit(tx, 'INVOICE_EXPIRED', {
-          invoiceId,
-          merchantId: invoice.merchant_id,
-          reason: 'link_expired',
-          details: {
-            actor: source,
-            before: 'unpaid',
-            after: 'expired',
-            amount: invoice.amount,
-            currency: invoice.currency,
-          },
-        });
-      }
-    });
+    let registrationWindowPassed = false;
+    for (;;) {
+      const wait = await this.db.transaction(async (tx) => {
+        await lock(tx, `intake:${invoiceId}`);
+        const [pending] = await tx.query(
+          "SELECT id FROM attempts WHERE invoice_id = $1 AND status = 'pending'",
+          [invoiceId],
+        );
+        if (pending) await lock(tx, `receipt:${pending.id}`);
+        const invoice = await invoiceById(tx, invoiceId, true);
+        if (pending) {
+          await this.settleLocked(tx, invoice, pending.id, source);
+        } else if (invoice.status === 'unpaid') {
+          const now = await databaseTime(tx);
+          if (now < invoice.expires_at) return 0;
+          // Let requests received before expiry register their shared lock first.
+          // Release the exclusive lock while waiting so registration can proceed.
+          const remaining = registrationWait(invoice.expires_at, now);
+          if (!registrationWindowPassed && remaining > 0) return remaining;
+          await tx.query("UPDATE invoices SET status = 'expired' WHERE id = $1", [invoiceId]);
+          await audit(tx, 'INVOICE_EXPIRED', {
+            invoiceId,
+            merchantId: invoice.merchant_id,
+            reason: 'link_expired',
+            details: {
+              actor: source,
+              before: 'unpaid',
+              after: 'expired',
+              amount: invoice.amount,
+              currency: invoice.currency,
+            },
+          });
+        }
+        return 0;
+      });
+      if (!wait) return;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      registrationWindowPassed = true;
+    }
   }
 
   /** Handles a claimed outbox item. Provider receipts commit before business settlement. */

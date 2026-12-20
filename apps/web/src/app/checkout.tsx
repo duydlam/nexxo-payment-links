@@ -1,6 +1,6 @@
 // nexxo-fp: 5621d30d
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Button,
@@ -41,9 +41,34 @@ const methods = [
 ] as const;
 
 const invalidMessage = 'Payment link không tồn tại hoặc không hợp lệ';
+const maxTimeout = 2_147_483_647;
+
+type InvoiceSnapshot = {
+  invoice: PublicInvoice;
+  receivedAt: number;
+  deadline: number | null;
+};
+
+function snapshotInvoice(invoice: PublicInvoice, serverTime: unknown): InvoiceSnapshot {
+  const receivedAt = performance.now();
+  const serverMillis =
+    typeof serverTime === 'string' && /^\d+$/.test(serverTime) ? Number(serverTime) : NaN;
+  const expiresAt = Date.parse(invoice.expiresAt);
+  // Without a valid server sample, only the server's status can establish expiry.
+  const deadline =
+    Number.isSafeInteger(serverMillis) && serverMillis > 0 && Number.isFinite(expiresAt)
+      ? receivedAt + Math.max(0, expiresAt - serverMillis)
+      : null;
+  return { invoice, receivedAt, deadline };
+}
 
 export function Checkout({ token }: { token: string }) {
-  const [invoice, setInvoice] = useState<PublicInvoice | null>(null);
+  const [snapshot, setSnapshot] = useState<InvoiceSnapshot | null>(null);
+  const [elapsedSnapshot, setElapsedSnapshot] = useState<InvoiceSnapshot | null>(null);
+  const invoice = snapshot?.invoice ?? null;
+  const acceptInvoice = useCallback((next: PublicInvoice, serverTime: unknown) => {
+    setSnapshot(snapshotInvoice(next, serverTime));
+  }, []);
   const [loading, setLoading] = useState(true);
   const [invalid, setInvalid] = useState(false);
   const [error, setError] = useState('');
@@ -63,8 +88,8 @@ export function Checkout({ token }: { token: string }) {
     }
     publicApi
       .get<PublicInvoice>(`/public/${token}`)
-      .then(({ data }) => {
-        if (active) setInvoice(data);
+      .then(({ data, headers }) => {
+        if (active) acceptInvoice(data, headers?.['x-server-time']);
       })
       .catch((caught: unknown) => {
         if (!active) return;
@@ -78,7 +103,30 @@ export function Checkout({ token }: { token: string }) {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, acceptInvoice]);
+
+  useEffect(() => {
+    if (!snapshot || snapshot.invoice.status !== 'unpaid' || snapshot.deadline === null) return;
+    const deadline = snapshot.deadline;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function checkDeadline() {
+      clearTimeout(timer);
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
+        setElapsedSnapshot(snapshot);
+      } else {
+        timer = setTimeout(checkDeadline, Math.min(Math.ceil(remaining), maxTimeout));
+      }
+    }
+    checkDeadline();
+    document.addEventListener('visibilitychange', checkDeadline);
+    window.addEventListener('focus', checkDeadline);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', checkDeadline);
+      window.removeEventListener('focus', checkDeadline);
+    };
+  }, [snapshot]);
 
   async function refresh() {
     if (busy) return;
@@ -87,10 +135,10 @@ export function Checkout({ token }: { token: string }) {
     setFailure(false);
     try {
       if (reference) {
-        const { data } = await publicApi.get<ChargeResult>(
+        const { data, headers } = await publicApi.get<ChargeResult>(
           `/public/${token}/attempts/${encodeURIComponent(reference)}`,
         );
-        setInvoice(data.invoice);
+        acceptInvoice(data.invoice, headers?.['x-server-time']);
         if (data.status !== 'pending') {
           setReference(null);
           if (
@@ -100,8 +148,8 @@ export function Checkout({ token }: { token: string }) {
             setFailure(true);
         }
       } else {
-        const { data } = await publicApi.get<PublicInvoice>(`/public/${token}`);
-        setInvoice(data);
+        const { data, headers } = await publicApi.get<PublicInvoice>(`/public/${token}`);
+        acceptInvoice(data, headers?.['x-server-time']);
         setConflictNeedsRefresh(false);
         if (['paid', 'cancelled', 'expired'].includes(data.status)) {
           setUnconfirmed(null);
@@ -117,17 +165,22 @@ export function Checkout({ token }: { token: string }) {
 
   async function charge(request: { key: string; input: ChargeInput }) {
     if (busy) return;
+    // A throttled timer may run after a click in a background tab. Recheck before a new charge.
+    if (!unconfirmed && snapshot?.deadline != null && performance.now() >= snapshot.deadline) {
+      setElapsedSnapshot(snapshot);
+      return;
+    }
     setBusy(true);
     setError('');
     setFailure(false);
     try {
-      const { data } = await publicApi.post<ChargeResult>(
+      const { data, headers } = await publicApi.post<ChargeResult>(
         `/public/${token}/charge`,
         request.input,
         idempotency(request.key),
       );
       setUnconfirmed(null);
-      setInvoice(data.invoice);
+      acceptInvoice(data.invoice, headers?.['x-server-time']);
       setReference(data.status === 'succeeded' ? null : data.reference);
     } catch (caught) {
       const status = (caught as { response?: { status?: number } }).response?.status;
@@ -137,8 +190,8 @@ export function Checkout({ token }: { token: string }) {
       } else if (status === 409) {
         setUnconfirmed(null);
         try {
-          const { data } = await publicApi.get<PublicInvoice>(`/public/${token}`);
-          setInvoice(data);
+          const { data, headers } = await publicApi.get<PublicInvoice>(`/public/${token}`);
+          acceptInvoice(data, headers?.['x-server-time']);
           setConflictNeedsRefresh(false);
           setError(
             data.status === 'pending'
@@ -161,7 +214,9 @@ export function Checkout({ token }: { token: string }) {
   }
 
   const expired =
-    invoice?.status === 'unpaid' && new Date(invoice.expiresAt).getTime() <= Date.now();
+    invoice?.status === 'unpaid' &&
+    snapshot?.deadline != null &&
+    (snapshot.deadline <= snapshot.receivedAt || elapsedSnapshot === snapshot);
   const canCharge =
     invoice?.status === 'unpaid' && !expired && !reference && !unconfirmed && !conflictNeedsRefresh;
 
