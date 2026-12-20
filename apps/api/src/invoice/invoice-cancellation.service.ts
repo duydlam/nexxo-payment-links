@@ -42,7 +42,7 @@ export class InvoiceCancellationService {
 
   private async checkOwner(merchantId: string, id: string): Promise<void> {
     try {
-      await this.invoices.owned(this.db.manager, merchantId, id);
+      await this.invoices.assertOwned(this.db.manager, merchantId, id);
     } catch (error) {
       if (error instanceof NotFoundException) {
         await audit(this.db.manager, AUDIT_EVENT.INVOICE_CANCEL_REJECTED, {
@@ -114,7 +114,8 @@ export class InvoiceCancellationService {
     expired: boolean,
   ): Promise<Cancellation> {
     const status = expired ? INVOICE_STATUS.EXPIRED : INVOICE_STATUS.CANCELLED;
-    const changed = await this.invoices.updateStatus(tx, row.id, status);
+    await this.invoices.updateStatus(tx, row.id, status);
+    const changed = { ...row, status };
     await audit(tx, expired ? AUDIT_EVENT.INVOICE_EXPIRED : AUDIT_EVENT.INVOICE_CANCELLED, {
       merchantId,
       invoiceId: row.id,

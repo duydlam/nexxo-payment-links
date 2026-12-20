@@ -1,6 +1,6 @@
 // nexxo-fp: 04034dfc
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { DataSource, EntityManager } from 'typeorm';
+import type { DataSource } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { OutboxRepository } from '../../src/outbox/outbox.repository';
 import { PaymentScan } from '../../src/outbox/payment-scan.service';
@@ -16,22 +16,16 @@ function controlledClock(db: DataSource, clock: { time: number }): DataSource {
       /\b(?:clock_timestamp|now)\(\)/g,
       `'${new Date(clock.time).toISOString()}'::timestamptz`,
     );
-  return {
-    query: (sql: string, parameters?: unknown[]) => db.query(sqlAtTime(sql), parameters),
-    transaction: <T>(work: (tx: EntityManager) => Promise<T>) =>
-      db.transaction((tx) =>
-        work(
-          new Proxy(tx, {
-            get(target, key, receiver) {
-              if (key === 'query')
-                return (sql: string, parameters?: unknown[]) =>
-                  target.query(sqlAtTime(sql), parameters);
-              return Reflect.get(target, key, receiver);
-            },
-          }),
-        ),
-      ),
-  } as unknown as DataSource;
+  // Intercept the driver boundary for raw queries and repository-generated SQL alike.
+  const createRunner = db.createQueryRunner.bind(db);
+  vi.spyOn(db, 'createQueryRunner').mockImplementation((mode) => {
+    const runner = createRunner(mode);
+    const execute = runner.query.bind(runner);
+    runner.query = (sql: string, parameters?: unknown[], structured?: boolean) =>
+      structured ? execute(sqlAtTime(sql), parameters, true) : execute(sqlAtTime(sql), parameters);
+    return runner;
+  });
+  return db;
 }
 
 const base = Date.parse('2030-01-01T00:00:00.000Z');
@@ -364,10 +358,10 @@ integration('Recovery and lease boundaries', () => {
         }
       }
       expect(
-        await db.query('SELECT * FROM reconciliations WHERE attempt_id=$1', [attemptId]),
+        await db.query('SELECT 1 FROM reconciliations WHERE attempt_id=$1', [attemptId]),
       ).toHaveLength(0);
       expect(
-        await db.query('SELECT * FROM mock_charges WHERE attempt_id=$1', [attemptId]),
+        await db.query('SELECT 1 FROM mock_charges WHERE attempt_id=$1', [attemptId]),
       ).toHaveLength(1);
     },
   );

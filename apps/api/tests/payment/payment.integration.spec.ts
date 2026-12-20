@@ -47,9 +47,10 @@ integration('Payment flow against PostgreSQL', () => {
   ) {
     const key = randomUUID();
     const view = await payments.charge(token, key, { method, outcome });
-    const [attempt] = await db.query('SELECT * FROM attempts WHERE reference = $1', [
-      view.reference,
-    ]);
+    const [attempt] = await db.query(
+      'SELECT id,created_at,due_at,timeout_at FROM attempts WHERE reference = $1',
+      [view.reference],
+    );
     return { key, view, attempt };
   }
 
@@ -65,7 +66,7 @@ integration('Payment flow against PostgreSQL', () => {
         UPDATE outbox SET status='PROCESSING', claim_id=$3,
           locked_until=clock_timestamp() + interval '30 seconds'
         WHERE attempt_id=$1 AND kind=$2 RETURNING id, attempt_id, kind, claim_id
-       ) SELECT * FROM updated`,
+       ) SELECT id,attempt_id,kind,claim_id FROM updated`,
       [attemptId, kind, claimId],
     );
     return row as { id: string; attempt_id: string; kind: string; claim_id: string };
@@ -519,10 +520,14 @@ integration('Payment flow against PostgreSQL', () => {
       const snapshot = async () =>
         b
           ? {
-              attempt: await db.query('SELECT * FROM attempts WHERE id=$1', [b.attempt.id]),
-              outbox: await db.query('SELECT * FROM outbox WHERE attempt_id=$1 ORDER BY id', [
-                b.attempt.id,
-              ]),
+              attempt: await db.query(
+                'SELECT id,invoice_id,reference,method,outcome,status,created_at,due_at,timeout_at,transaction_id,finished_at FROM attempts WHERE id=$1',
+                [b.attempt.id],
+              ),
+              outbox: await db.query(
+                'SELECT id,attempt_id,kind,status,due_at,claim_id,locked_until,retries,last_error,failed_at,recoveries,recover_at FROM outbox WHERE attempt_id=$1 ORDER BY id',
+                [b.attempt.id],
+              ),
             }
           : undefined;
       const before = await snapshot();

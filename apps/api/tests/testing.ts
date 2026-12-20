@@ -1,4 +1,6 @@
 // nexxo-fp: 3d0f8683
+import { AuditEntity } from '../src/audit/audit.entity';
+import { RequestKeyEntity } from '../src/persistence/request-key.entity';
 import { PaymentAdmissionService } from '../src/payment/admission/payment-admission.service';
 import { PaymentSettlementService } from '../src/payment/settlement/payment-settlement.service';
 import { PaymentRepository } from '../src/payment/payment.repository';
@@ -54,7 +56,7 @@ export async function testDb(): Promise<DataSource> {
   const db = await new TestDataSource({
     ...connection,
     database,
-    entities: [MerchantEntity, InvoiceEntity, ...paymentEntities],
+    entities: [AuditEntity, RequestKeyEntity, MerchantEntity, InvoiceEntity, ...paymentEntities],
   }).initialize();
   try {
     await migrate(db);

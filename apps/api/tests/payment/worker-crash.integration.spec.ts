@@ -68,7 +68,9 @@ async function snapshot(db: DataSource, attemptId: string) {
       'SELECT status,transaction_id,finished_at::text FROM attempts WHERE id=$1',
       [attemptId],
     ),
-    jobs: await db.query('SELECT * FROM outbox WHERE attempt_id=$1 ORDER BY kind', [attemptId]),
+    jobs: await db.query('SELECT status,claim_id FROM outbox WHERE attempt_id=$1 ORDER BY kind', [
+      attemptId,
+    ]),
     events: await db.query(
       'SELECT event,reason,details FROM audit_events WHERE attempt_id=$1 ORDER BY id',
       [attemptId],

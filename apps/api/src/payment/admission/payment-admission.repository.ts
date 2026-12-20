@@ -16,11 +16,11 @@ export interface AdmittedInvoice {
 
 // An early reservation only protects invoices still eligible at HTTP arrival.
 // After parsing, direct calls and replays must also see terminal invoices.
-export async function lockForCharge(
+export const lockForCharge = async (
   tx: EntityManager,
   token: string,
   reserveAt?: Date,
-): Promise<AdmittedInvoice | undefined> {
+): Promise<AdmittedInvoice | undefined> => {
   if (!isPublicToken(token)) return undefined;
   const [invoice] = await tx.query(
     `SELECT id,status,merchant_id,amount,currency,coalesce($2::timestamptz,clock_timestamp()) AS admitted_at,
@@ -30,4 +30,4 @@ export async function lockForCharge(
     [token, reserveAt ?? null],
   );
   return invoice;
-}
+};

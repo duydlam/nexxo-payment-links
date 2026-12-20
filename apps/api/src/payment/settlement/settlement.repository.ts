@@ -1,164 +1,205 @@
 // nexxo-fp: 412242fd
-import type { EntityManager } from 'typeorm';
+import { In, type EntityManager } from 'typeorm';
 
 import { OUTBOX_KIND, OUTBOX_STATUS } from '../../outbox/outbox.constants';
 
-import { PaymentAttemptEntity, PaymentOutboxEntity, PaymentReceiptEntity } from '../entities';
+import {
+  PaymentAttemptEntity,
+  PaymentOutboxEntity,
+  PaymentReceiptEntity,
+  PaymentReconciliationEntity,
+} from '../entities';
 import { ATTEMPT_STATUS } from '../payment.constants';
 import type { AttemptStatus, PaymentJob, PaymentOutcome } from '../payment.types';
 
 // Always use the caller's transaction. Receipt, invoice, attempt and job locks
 // must remain on the same connection until the state transition commits.
-export async function ownsJob(tx: EntityManager, job: PaymentJob): Promise<boolean> {
-  const [row] = await tx.query(
-    `SELECT id FROM outbox WHERE id = $1 AND attempt_id = $2 AND claim_id = $3
-         AND status = '${OUTBOX_STATUS.PROCESSING}' FOR UPDATE`,
-    [job.id, job.attempt_id, job.claim_id],
-  );
+export const ownsJob = async (tx: EntityManager, job: PaymentJob): Promise<boolean> => {
+  const row = await tx.getRepository(PaymentOutboxEntity).findOne({
+    select: { id: true },
+    where: {
+      id: job.id,
+      attempt_id: job.attempt_id,
+      claim_id: job.claim_id,
+      status: OUTBOX_STATUS.PROCESSING,
+    },
+    lock: { mode: 'pessimistic_write' },
+  });
   if (!row) return false;
   // Check time after acquiring the row lock, including any time spent waiting.
-  const [lease] = await tx.query(
-    'SELECT locked_until > clock_timestamp() AS valid FROM outbox WHERE id = $1',
-    [job.id],
-  );
-  return lease?.valid === true;
-}
+  return tx
+    .getRepository(PaymentOutboxEntity)
+    .createQueryBuilder('job')
+    .where('job.id = :id', { id: job.id })
+    .andWhere('job.locked_until > clock_timestamp()')
+    .getExists();
+};
 
-export async function finishOutbox(
+export const finishOutbox = async (
   tx: EntityManager,
   id: string,
   status: 'DONE' | 'SKIPPED',
-): Promise<void> {
-  await tx.query(
-    'UPDATE outbox SET status = $2, claim_id = NULL, locked_until = NULL WHERE id = $1',
-    [id, status],
-  );
-}
+): Promise<void> => {
+  await tx
+    .getRepository(PaymentOutboxEntity)
+    .update(id, { status, claim_id: null, locked_until: null });
+};
 
-export async function recoverOutbox(tx: EntityManager, id: string) {
+export const recoverOutbox = async (tx: EntityManager, id: string) => {
   // The conditional update also prevents a second event when settlement
   // reaches this record twice in the same transaction.
-  const [row] = await tx.query(
-    `WITH changed AS (
-         UPDATE outbox SET status='RECOVERED', claim_id=NULL, locked_until=NULL
-          WHERE id=$1 AND status='${OUTBOX_STATUS.FAILED}'
-          RETURNING kind, retries, recoveries, last_error
-       ) SELECT * FROM changed`,
-    [id],
-  );
-  return row;
-}
+  const result = await tx
+    .getRepository(PaymentOutboxEntity)
+    .createQueryBuilder()
+    .update()
+    .set({ status: OUTBOX_STATUS.RECOVERED, claim_id: null, locked_until: null })
+    .where({ id, status: OUTBOX_STATUS.FAILED })
+    .returning(['kind', 'retries', 'recoveries', 'last_error'])
+    .execute();
+  return result.raw[0] as
+    Pick<PaymentOutboxEntity, 'kind' | 'retries' | 'recoveries' | 'last_error'> | undefined;
+};
 
-export async function canRecover(tx: EntityManager, id: string, recoveryClaimId: string) {
-  const [claim] = await tx.query(
-    `SELECT id FROM outbox WHERE id=$1 AND claim_id=$2
-          AND recover_at>clock_timestamp() AND status IN ('${OUTBOX_STATUS.FAILED}','${OUTBOX_STATUS.DONE}','${OUTBOX_STATUS.RECOVERED}')`,
-    [id, recoveryClaimId],
-  );
-  return !!claim;
-}
+export const canRecover = async (tx: EntityManager, id: string, recoveryClaimId: string) => {
+  return tx
+    .getRepository(PaymentOutboxEntity)
+    .createQueryBuilder('job')
+    .where({
+      id,
+      claim_id: recoveryClaimId,
+      status: In([OUTBOX_STATUS.FAILED, OUTBOX_STATUS.DONE, OUTBOX_STATUS.RECOVERED]),
+    })
+    .andWhere('job.recover_at > clock_timestamp()')
+    .getExists();
+};
 
-export async function finishAttempt(
+export const finishAttempt = async (
   tx: EntityManager,
   attemptId: string,
   status: AttemptStatus,
   transactionId: string | null,
-) {
-  await tx.query(
-    `UPDATE attempts SET status = $2, transaction_id = $3, finished_at = clock_timestamp()
-         WHERE id = $1`,
-    [attemptId, status, transactionId],
-  );
-}
+) => {
+  await tx.getRepository(PaymentAttemptEntity).update(attemptId, {
+    status,
+    transaction_id: transactionId,
+    finished_at: () => 'clock_timestamp()',
+  });
+};
 
-export async function insertReceipt(
+export const insertReceipt = async (
   tx: EntityManager,
   attemptId: string,
   transactionId: string,
   outcome: PaymentOutcome,
   receivedAt: Date,
-) {
-  await tx.query(
-    `INSERT INTO receipts (attempt_id, transaction_id, outcome, received_at)
-         VALUES ($1, $2, $3, $4)`,
-    [attemptId, transactionId, outcome, receivedAt],
-  );
-}
+) => {
+  await tx
+    .getRepository(PaymentReceiptEntity)
+    .createQueryBuilder()
+    .insert()
+    .values({
+      attempt_id: attemptId,
+      transaction_id: transactionId,
+      outcome,
+      received_at: receivedAt,
+    })
+    .updateEntity(false)
+    .execute();
+};
 
-export async function clearRecovery(tx: EntityManager, attemptId: string) {
-  await tx.query(
-    `UPDATE outbox SET recover_at=NULL
-          WHERE attempt_id=$1 AND kind='${OUTBOX_KIND.MOCK_PROVIDER_RESULT}'
-            AND status IN ('${OUTBOX_STATUS.DONE}','${OUTBOX_STATUS.RECOVERED}')`,
-    [attemptId],
+export const clearRecovery = async (tx: EntityManager, attemptId: string) => {
+  await tx.getRepository(PaymentOutboxEntity).update(
+    {
+      attempt_id: attemptId,
+      kind: OUTBOX_KIND.MOCK_PROVIDER_RESULT,
+      status: In([OUTBOX_STATUS.DONE, OUTBOX_STATUS.RECOVERED]),
+    },
+    { recover_at: null },
   );
-}
+};
 
-export function pendingAttempt(tx: EntityManager, invoice_id: string) {
+export const pendingAttempt = (tx: EntityManager, invoice_id: string) => {
   return tx
     .getRepository(PaymentAttemptEntity)
     .findOne({ select: { id: true }, where: { invoice_id, status: ATTEMPT_STATUS.PENDING } });
-}
+};
 
-export function attemptInvoice(tx: EntityManager, id: string) {
+export const attemptInvoice = (tx: EntityManager, id: string) => {
   return tx
     .getRepository(PaymentAttemptEntity)
     .findOne({ select: { invoice_id: true }, where: { id } });
-}
+};
 
-export function lockAttempt(tx: EntityManager, id: string) {
-  return tx
-    .getRepository(PaymentAttemptEntity)
-    .findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
-}
+export const lockAttempt = (tx: EntityManager, id: string) => {
+  return tx.getRepository(PaymentAttemptEntity).findOne({
+    select: { id: true, status: true, method: true, timeout_at: true, transaction_id: true },
+    where: { id },
+    lock: { mode: 'pessimistic_write' },
+  });
+};
 
-export function lockJobs(tx: EntityManager, attemptId: string) {
+export const lockJobs = (tx: EntityManager, attemptId: string) => {
   return tx
     .getRepository(PaymentOutboxEntity)
     .createQueryBuilder('job')
+    .select(['job.id', 'job.kind', 'job.status', 'job.recoveries'])
     .where('job.attempt_id = :attemptId', { attemptId })
     .orderBy('job.id', 'ASC')
     .setLock('pessimistic_write')
     .getMany();
-}
+};
 
-export function orderedReceipts(tx: EntityManager, attempt_id: string) {
+export const orderedReceipts = (tx: EntityManager, attempt_id: string) => {
+  return tx.getRepository(PaymentReceiptEntity).find({
+    select: {
+      receipt_sequence: true,
+      transaction_id: true,
+      outcome: true,
+      received_at: true,
+      processed_at: true,
+    },
+    where: { attempt_id },
+    order: { received_at: 'ASC', receipt_sequence: 'ASC' },
+  });
+};
+
+export const deliveryCandidate = async (tx: EntityManager, job: PaymentJob) => {
   return tx
-    .getRepository(PaymentReceiptEntity)
-    .find({ where: { attempt_id }, order: { received_at: 'ASC', receipt_sequence: 'ASC' } });
-}
+    .getRepository(PaymentAttemptEntity)
+    .createQueryBuilder('a')
+    .innerJoin(PaymentOutboxEntity, 'job', 'job.attempt_id = a.id')
+    .select('a.outcome', 'outcome')
+    .addSelect('EXISTS (SELECT 1 FROM receipts r WHERE r.attempt_id = a.id)', 'received')
+    .where('a.id = :attemptId', { attemptId: job.attempt_id })
+    .andWhere('job.id = :id AND job.claim_id = :claimId', { id: job.id, claimId: job.claim_id })
+    .andWhere('job.status = :status AND job.locked_until > clock_timestamp()', {
+      status: OUTBOX_STATUS.PROCESSING,
+    })
+    .getRawOne<{ outcome: PaymentOutcome; received: boolean }>();
+};
 
-export async function deliveryCandidate(tx: EntityManager, job: PaymentJob) {
-  const [candidate] = await tx.query(
-    `SELECT a.outcome, EXISTS(SELECT 1 FROM receipts r WHERE r.attempt_id=a.id) AS received
-           FROM attempts a JOIN outbox o ON o.attempt_id=a.id
-          WHERE a.id=$1 AND o.id=$2 AND o.claim_id=$3
-            AND o.status='PROCESSING' AND o.locked_until>clock_timestamp()`,
-    [job.attempt_id, job.id, job.claim_id],
-  );
-  return candidate as { outcome: PaymentOutcome; received: boolean } | undefined;
-}
-
-export function hasReceipt(tx: EntityManager, attempt_id: string) {
+export const hasReceipt = (tx: EntityManager, attempt_id: string) => {
   return tx.getRepository(PaymentReceiptEntity).existsBy({ attempt_id });
-}
+};
 
-export async function noteReconciliation(
+export const noteReconciliation = async (
   tx: EntityManager,
   attemptId: string,
   transactionId: string,
   reason: string,
-): Promise<void> {
-  await tx.query(
-    `INSERT INTO reconciliations (attempt_id, transaction_id, reason)
-         VALUES ($1, $2, $3) ON CONFLICT (attempt_id, transaction_id) DO NOTHING`,
-    [attemptId, transactionId, reason],
-  );
-}
+): Promise<void> => {
+  await tx
+    .getRepository(PaymentReconciliationEntity)
+    .createQueryBuilder()
+    .insert()
+    .values({ attempt_id: attemptId, transaction_id: transactionId, reason })
+    .orIgnore()
+    .updateEntity(false)
+    .execute();
+};
 
-export async function markProcessed(tx: EntityManager, sequence: string): Promise<void> {
-  await tx.query(
-    'UPDATE receipts SET processed_at = clock_timestamp() WHERE receipt_sequence = $1',
-    [sequence],
-  );
-}
+export const markProcessed = async (tx: EntityManager, sequence: string): Promise<void> => {
+  await tx
+    .getRepository(PaymentReceiptEntity)
+    .update(sequence, { processed_at: () => 'clock_timestamp()' });
+};

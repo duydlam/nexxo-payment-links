@@ -52,7 +52,15 @@ export class PaymentReconciliationEntity {
   @Column('timestamptz') created_at!: Date;
 }
 
+@Entity('mock_charges')
+export class MockChargeEntity {
+  @PrimaryColumn('uuid') attempt_id!: string;
+  @Column('text') transaction_id!: string;
+  @Column('text') outcome!: PaymentOutcome;
+}
+
 export const paymentEntities = [
+  MockChargeEntity,
   PaymentAttemptEntity,
   PaymentOutboxEntity,
   PaymentReceiptEntity,

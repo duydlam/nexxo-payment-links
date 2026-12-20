@@ -1,5 +1,7 @@
 // nexxo-fp: 39814248
 import type { EntityManager } from 'typeorm';
+import { AuditEntity } from './audit.entity';
+
 type Fields = {
   invoiceId?: string;
   attemptId?: string;
@@ -7,17 +9,19 @@ type Fields = {
   reason?: string;
   details?: Record<string, unknown>;
 };
-export async function audit(tx: EntityManager, event: string, fields: Fields = {}) {
-  await tx.query(
-    `INSERT INTO audit_events(event,invoice_id,attempt_id,merchant_id,reason,details)
- VALUES ($1,$2,$3,$4,$5,$6)`,
-    [
+export const audit = async (tx: EntityManager, event: string, fields: Fields = {}) => {
+  await tx
+    .getRepository(AuditEntity)
+    .createQueryBuilder()
+    .insert()
+    .values({
       event,
-      fields.invoiceId,
-      fields.attemptId,
-      fields.merchantId,
-      fields.reason,
-      fields.details ?? {},
-    ],
-  );
-}
+      invoice_id: fields.invoiceId,
+      attempt_id: fields.attemptId,
+      merchant_id: fields.merchantId,
+      reason: fields.reason,
+      details: fields.details ?? {},
+    })
+    .updateEntity(false)
+    .execute();
+};

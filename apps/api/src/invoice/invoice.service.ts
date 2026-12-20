@@ -35,7 +35,7 @@ export class InvoiceService {
   }
 
   async get(merchantId: string, id: string): Promise<Invoice> {
-    await this.invoices.owned(this.db.manager, merchantId, id);
+    await this.invoices.assertOwned(this.db.manager, merchantId, id);
     await this.payments.refresh(id);
     return invoiceView(await this.invoices.owned(this.db.manager, merchantId, id));
   }
@@ -132,19 +132,11 @@ export class InvoiceService {
 
   async publicInvoice(token: string) {
     if (!isPublicToken(token)) throw publicLinkNotFound();
-    const find = () => this.invoices.publicByToken(this.db.manager, token);
-    const rows = await find();
-    if (!rows.length) throw publicLinkNotFound();
-    await this.payments.refresh(rows[0].id);
-    const [row] = await find();
-    if (!row) throw publicLinkNotFound();
-    return {
-      merchantName: row.display_name,
-      description: row.description,
-      amount: row.amount,
-      currency: row.currency,
-      status: row.status,
-      expiresAt: row.expires_at,
-    };
+    const id = await this.invoices.publicId(this.db.manager, token);
+    if (!id) throw publicLinkNotFound();
+    await this.payments.refresh(id);
+    const invoice = await this.invoices.publicByToken(this.db.manager, token);
+    if (!invoice) throw publicLinkNotFound();
+    return invoice;
   }
 }

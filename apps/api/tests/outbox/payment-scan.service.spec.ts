@@ -46,7 +46,7 @@ integration('Outbox leases and recovery', () => {
   async function row(id: string) {
     return (
       await db.query(
-        'SELECT *,extract(epoch from due_at-now())::float8 seconds FROM outbox WHERE id=$1',
+        'SELECT status,retries,claim_id,extract(epoch from due_at-now())::float8 seconds FROM outbox WHERE id=$1',
         [id],
       )
     )[0];
@@ -65,7 +65,7 @@ integration('Outbox leases and recovery', () => {
     expect(second.claim_id).not.toBe(first.claim_id);
     await service.handle(first);
     expect(
-      await db.query('SELECT * FROM mock_charges WHERE attempt_id=$1', [attemptId]),
+      await db.query('SELECT 1 FROM mock_charges WHERE attempt_id=$1', [attemptId]),
     ).toHaveLength(0);
     await scan.fail(second, 'test failure');
     const queued = await row(second.id);
@@ -87,7 +87,7 @@ integration('Outbox leases and recovery', () => {
     const runner = db.createQueryRunner();
     await runner.startTransaction();
     try {
-      await runner.query('SELECT * FROM outbox WHERE attempt_id=$1 FOR UPDATE', [attemptId]);
+      await runner.query('SELECT id FROM outbox WHERE attempt_id=$1 FOR UPDATE', [attemptId]);
       expect(await scan.claim()).toHaveLength(0);
     } finally {
       await runner.rollbackTransaction();

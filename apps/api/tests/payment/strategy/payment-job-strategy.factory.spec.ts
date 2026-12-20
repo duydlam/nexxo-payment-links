@@ -10,17 +10,20 @@ import { MockProviderResultStrategy } from '../../../src/payment/strategy/mock-p
 import { PaymentJobStrategyFactory } from '../../../src/payment/strategy/payment-job-strategy.factory';
 import { PaymentTimeoutStrategy } from '../../../src/payment/strategy/payment-timeout.strategy';
 
+const { deliveryCandidate } = vi.hoisted(() => ({ deliveryCandidate: vi.fn() }));
+vi.mock('../../../src/payment/settlement/settlement.repository', () => ({ deliveryCandidate }));
+
 async function setup() {
   const prepareCharge = vi.fn();
   const settleWorker = vi.fn();
   const transaction = vi.fn();
-  const query = vi.fn();
+  const query = deliveryCandidate.mockReset();
   const moduleRef = await Test.createTestingModule({
     providers: [
       PaymentJobStrategyFactory,
       MockProviderResultStrategy,
       PaymentTimeoutStrategy,
-      { provide: DataSource, useValue: { manager: { query }, transaction } },
+      { provide: DataSource, useValue: { manager: {}, transaction } },
       { provide: MockProviderService, useValue: { prepareCharge } },
       { provide: PaymentSettlementService, useValue: { settleWorker } },
     ],
@@ -49,7 +52,7 @@ it('settles timeouts without calling the provider or preparing a delivery', asyn
 it('does not settle a provider job if the receipt transaction fails', async () => {
   const { factory, settleWorker, prepareCharge, transaction, query } = await setup();
   const job = { ...claim, kind: OUTBOX_KIND.MOCK_PROVIDER_RESULT };
-  query.mockResolvedValue([{ outcome: 'success', received: false }]);
+  query.mockResolvedValue({ outcome: 'success', received: false });
   transaction.mockRejectedValue(new Error('rollback'));
   await expect(factory.getStrategy(job.kind).execute(job)).rejects.toThrow('rollback');
   expect(prepareCharge).toHaveBeenCalledExactlyOnceWith(job.attempt_id, 'success');
@@ -59,7 +62,7 @@ it('does not settle a provider job if the receipt transaction fails', async () =
 it('reuses an existing provider receipt after worker takeover', async () => {
   const { factory, settleWorker, prepareCharge, query } = await setup();
   const job = { ...claim, kind: OUTBOX_KIND.MOCK_PROVIDER_RESULT };
-  query.mockResolvedValue([{ outcome: 'success', received: true }]);
+  query.mockResolvedValue({ outcome: 'success', received: true });
   await factory.getStrategy(job.kind).execute(job);
   expect(prepareCharge).not.toHaveBeenCalled();
   expect(settleWorker).toHaveBeenCalledExactlyOnceWith(job);

@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { AUDIT_EVENT } from '../audit/audit.constants';
 import { audit } from '../audit/audit.repository';
 import { settings } from '../config/payment-settings';
+import { PaymentOutboxEntity } from '../payment/entities';
 import type { PaymentJob } from '../payment/payment.types';
 
 import { CLAIM_BATCH_SIZE, SWEEP_BATCH_SIZE, OUTBOX_STATUS } from './outbox.constants';
@@ -16,7 +17,7 @@ export type Recovery = Pick<PaymentJob, 'id' | 'attempt_id' | 'claim_id'>;
 @Injectable()
 export class OutboxRepository {
   constructor(private readonly db: DataSource) {}
-  async claim(): Promise<Claim[]> {
+  readonly claim = async (): Promise<Claim[]> => {
     const { leaseMs, retries, recoveryMs } = settings();
     return this.db.transaction(async (tx) => {
       const rows: Claim[] = await tx.query(
@@ -34,8 +35,8 @@ export class OutboxRepository {
     retries=CASE WHEN o.status='PENDING' OR retries >= $1 THEN retries ELSE retries+1 END,
     claim_id=CASE WHEN o.status='PROCESSING' AND retries >= $1 THEN NULL ELSE gen_random_uuid() END,
     locked_until=CASE WHEN o.status='PROCESSING' AND retries >= $1 THEN NULL ELSE clock_timestamp()+$2 * interval '1 millisecond' END
-   FROM candidates c WHERE o.id=c.id RETURNING o.*
- ) SELECT * FROM taken`,
+   FROM candidates c WHERE o.id=c.id RETURNING o.id,o.attempt_id,o.kind,o.claim_id,o.retries,o.status
+ ) SELECT id,attempt_id,kind,claim_id,retries,status FROM taken`,
         [retries, leaseMs, recoveryMs],
       );
       // Serialize audit inserts on this transaction connection.
@@ -54,9 +55,9 @@ export class OutboxRepository {
       }
       return rows.filter((row) => row.status === OUTBOX_STATUS.PROCESSING);
     });
-  }
+  };
 
-  async fail(job: Claim, reason: string) {
+  readonly fail = async (job: Claim, reason: string) => {
     const cfg = settings();
     const exhausted = job.retries >= cfg.retries;
     const delay = exhausted ? cfg.recoveryMs : cfg.backoffMs * cfg.backoffFactor ** job.retries;
@@ -71,7 +72,7 @@ export class OutboxRepository {
  recover_at=CASE WHEN $3='FAILED' THEN clock_timestamp()+$5 * interval '1 millisecond' END
  FROM locked WHERE outbox.id=locked.id AND claim_id=$2 AND status='PROCESSING'
  AND locked_until>clock_timestamp() RETURNING outbox.id)
- SELECT * FROM changed`,
+ SELECT id FROM changed`,
         [
           job.id,
           job.claim_id,
@@ -91,11 +92,11 @@ export class OutboxRepository {
           },
         );
     });
-  }
+  };
 
   // Charge recovery has its own budget. A pending attempt with a timely
   // receipt needs both failures, a terminal attempt needs only the provider.
-  async claimRecoveries(): Promise<Recovery[]> {
+  readonly claimRecoveries = async (): Promise<Recovery[]> => {
     const { recoveries, recoveryMs } = settings();
     return this.db.query(
       `WITH candidates AS (
@@ -117,11 +118,15 @@ export class OutboxRepository {
  UPDATE outbox o SET recoveries=recoveries+CASE WHEN o.status='FAILED' THEN 1 ELSE 0 END,
    recover_at=clock_timestamp()+$2 * interval '1 millisecond',claim_id=gen_random_uuid()
  FROM candidates c WHERE o.id=c.id RETURNING o.id,o.attempt_id,o.claim_id)
- SELECT * FROM claimed`,
+ SELECT id,attempt_id,claim_id FROM claimed`,
       [recoveries, recoveryMs],
     );
-  }
-  async failRecovery({ id, attempt_id: attemptId, claim_id: claimId }: Recovery, reason: string) {
+  };
+
+  readonly failRecovery = async (
+    { id, attempt_id: attemptId, claim_id: claimId }: Recovery,
+    reason: string,
+  ) => {
     const { recoveryMs } = settings();
     // A fresh delivery is not a recovery. Only enter the bounded retry
     // schedule if its first settlement fails and the receipt is still pending.
@@ -136,7 +141,7 @@ export class OutboxRepository {
              WHERE id=$1 AND claim_id=$2 AND status IN ('FAILED','DONE','RECOVERED')
                AND EXISTS (SELECT 1 FROM receipts WHERE attempt_id=$5 AND processed_at IS NULL)
              RETURNING id
-            ) SELECT * FROM changed`,
+            ) SELECT id FROM changed`,
         [id, claimId, reason, recoveryMs, attemptId],
       );
       if (rows.length)
@@ -146,14 +151,15 @@ export class OutboxRepository {
           details: { actor: 'system', outboxId: id },
         });
     });
-  }
-  async releaseRecovery({ id, claim_id: claimId }: Recovery) {
-    await this.db.query('UPDATE outbox SET claim_id=NULL WHERE id=$1 AND claim_id=$2', [
-      id,
-      claimId,
-    ]);
-  }
-  staleInvoices(): Promise<{ id: string }[]> {
+  };
+
+  readonly releaseRecovery = async ({ id, claim_id: claimId }: Recovery) => {
+    await this.db
+      .getRepository(PaymentOutboxEntity)
+      .update({ id, claim_id: claimId }, { claim_id: null });
+  };
+
+  readonly staleInvoices = (): Promise<{ id: string }[]> => {
     return this.db.query(`SELECT id FROM invoices
  WHERE status='unpaid' AND expires_at<=now()
  UNION ALL SELECT a.invoice_id AS id FROM attempts a WHERE a.status='pending' AND a.timeout_at<=now()
@@ -162,5 +168,5 @@ export class OutboxRepository {
  AND m.status='FAILED' AND t.status='FAILED' AND EXISTS (
  SELECT 1 FROM receipts r WHERE r.attempt_id=a.id AND r.processed_at IS NULL AND r.received_at<a.timeout_at))
  LIMIT ${SWEEP_BATCH_SIZE}`);
-  }
+  };
 }

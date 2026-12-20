@@ -110,7 +110,7 @@ integration('payment link boundaries', () => {
         await clock(started);
         await blocker.commitTransaction();
         const view = await admitted;
-        const [attempt] = await db.query('SELECT * FROM attempts WHERE reference=$1', [
+        const [attempt] = await db.query('SELECT id,created_at FROM attempts WHERE reference=$1', [
           view.reference,
         ]);
         expect(attempt.created_at).toEqual(started);

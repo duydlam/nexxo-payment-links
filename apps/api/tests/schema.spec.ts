@@ -17,7 +17,7 @@ integration('PostgreSQL invariants', () => {
   });
   it('serializes concurrent migrations and keeps the initial version', async () => {
     await Promise.all([migrate(db), migrate(db)]);
-    expect(await db.query('select * from payment_migrations')).toHaveLength(1);
+    expect(await db.query('select 1 from payment_migrations')).toHaveLength(1);
   });
   it.each(['commit', 'rollback'])(
     'expiry yields to an admitted payment until %s',

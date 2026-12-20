@@ -8,7 +8,7 @@ import { OUTBOX_KIND, OUTBOX_STATUS } from '../../outbox/outbox.constants';
 import { databaseTime } from '../../persistence/database-time';
 
 import { ATTEMPT_STATUS } from '../payment.constants';
-import { setInvoiceStatus, type InvoiceRow } from '../payment.repository';
+import { setInvoiceStatus, type SettlementInvoice } from '../payment.repository';
 import type { SettlementTransition } from './settlement-decision.util';
 import * as settlement from './settlement.repository';
 import type { LockedPayment, SettlementActor } from './settlement.types';
@@ -71,7 +71,7 @@ async function auditTransition(
 export async function recoverOutbox(
   tx: EntityManager,
   id: string,
-  invoice: InvoiceRow,
+  invoice: SettlementInvoice,
   attemptId: string,
   actor: SettlementActor,
 ): Promise<void> {

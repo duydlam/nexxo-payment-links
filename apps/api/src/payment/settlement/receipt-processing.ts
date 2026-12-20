@@ -5,14 +5,14 @@ import { AUDIT_EVENT } from '../../audit/audit.constants';
 import { audit } from '../../audit/audit.repository';
 
 import { RECEIPT_REASON } from '../payment.constants';
-import type { InvoiceRow } from '../payment.repository';
+import type { SettlementInvoice } from '../payment.repository';
 import type { AttemptStatus } from '../payment.types';
 import { classifyReceipts, type ReceiptRow } from './receipt-classification.util';
 import { noteReconciliation, markProcessed } from './settlement.repository';
 
 export async function processReceipts(
   tx: EntityManager,
-  invoice: InvoiceRow,
+  invoice: SettlementInvoice,
   attempt: { id: string; status: AttemptStatus; transaction_id: string | null },
   receipts: readonly ReceiptRow[],
 ): Promise<void> {

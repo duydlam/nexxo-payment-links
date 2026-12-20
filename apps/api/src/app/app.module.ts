@@ -5,6 +5,8 @@ import {
   type ExecutionContext,
   type NestInterceptor,
 } from '@nestjs/common';
+import { AuditEntity } from '../audit/audit.entity';
+import { RequestKeyEntity } from '../persistence/request-key.entity';
 import { OutboxModule } from '../outbox/outbox.module';
 import { InvoiceValidationFilter } from '../validation.filter';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
@@ -44,6 +46,7 @@ const responseClock: NestInterceptor = {
     InvoiceModule,
     ReconciliationModule,
     OutboxModule,
+    TypeOrmModule.forFeature([RequestKeyEntity, AuditEntity]),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({

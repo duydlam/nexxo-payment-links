@@ -12,7 +12,7 @@ export class MerchantEntity {
   @Column({ name: 'display_name', type: 'varchar', length: 100 })
   displayName!: string;
 
-  @Column({ name: 'password_hash', type: 'text' })
+  @Column({ name: 'password_hash', type: 'text', select: false })
   passwordHash!: string;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })

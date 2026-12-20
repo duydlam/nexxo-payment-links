@@ -1,21 +1,23 @@
 // nexxo-fp: 9896959b
 import { createHash } from 'node:crypto';
-import type { EntityManager } from 'typeorm';
+import { IsNull, type EntityManager } from 'typeorm';
 
+import { RequestKeyEntity } from './request-key.entity';
 import { lock } from './transaction-lock';
-function digest(data: unknown) {
+const digest = (data: unknown) => {
   return createHash('sha256').update(JSON.stringify(data)).digest('hex');
-}
+};
+
 type Decision = { resultId?: string; rejection?: string };
 
 // Callers supply a fixed set of scalar fields. Normalize their order so the
 // client's JSON property order has no effect on request identity.
-export async function requestKey(
+export const requestKey = async (
   tx: EntityManager,
   scope: string,
   key: string,
   payload: unknown,
-): Promise<Decision & { hash: string; mismatch: boolean }> {
+): Promise<Decision & { hash: string; mismatch: boolean }> => {
   const hash = digest([scope, key]);
   const body = digest(
     payload && typeof payload === 'object'
@@ -23,25 +25,35 @@ export async function requestKey(
       : payload,
   );
   await lock(tx, 'key:' + hash);
-  await tx.query(
-    'INSERT INTO request_keys(hash,scope,payload_hash) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-    [hash, scope, body],
-  );
-  const [row] = await tx.query('SELECT * FROM request_keys WHERE hash=$1 FOR UPDATE', [hash]);
+  const keys = tx.getRepository(RequestKeyEntity);
+  await keys
+    .createQueryBuilder()
+    .insert()
+    .values({ hash, scope, payload_hash: body })
+    .orIgnore()
+    .updateEntity(false)
+    .execute();
+  const row = await keys.findOneOrFail({
+    where: { hash },
+    select: { payload_hash: true, result_id: true, rejection: true },
+    lock: { mode: 'pessimistic_write' },
+  });
   return {
     hash,
     mismatch: row.payload_hash !== body,
     resultId: row.result_id ?? undefined,
     rejection: row.rejection ?? undefined,
   };
-}
-export async function saveKey(tx: EntityManager, hash: string, decision: Decision) {
+};
+
+export const saveKey = async (tx: EntityManager, hash: string, decision: Decision) => {
   if (Boolean(decision.resultId) === Boolean(decision.rejection))
     throw new Error('Expected exactly one request decision');
-  const rows = await tx.query(
-    `WITH saved AS (UPDATE request_keys SET result_id=$2,rejection=$3
- WHERE hash=$1 AND result_id IS NULL AND rejection IS NULL RETURNING hash) SELECT * FROM saved`,
-    [hash, decision.resultId, decision.rejection],
-  );
-  if (!rows.length) throw new Error('Request decision already finalized');
-}
+  const result = await tx
+    .getRepository(RequestKeyEntity)
+    .update(
+      { hash, result_id: IsNull(), rejection: IsNull() },
+      { result_id: decision.resultId ?? null, rejection: decision.rejection ?? null },
+    );
+  if (result.affected !== 1) throw new Error('Request decision already finalized');
+};

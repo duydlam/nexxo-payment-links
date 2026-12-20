@@ -23,6 +23,8 @@ async function main() {
     password: 'test_only',
     database,
     entities: [
+      require('../src/audit/audit.entity.ts').AuditEntity,
+      require('../src/persistence/request-key.entity.ts').RequestKeyEntity,
       require('../src/merchant/entities/merchant.entity.ts').MerchantEntity,
       require('../src/invoice/invoice.entity.ts').InvoiceEntity,
       ...require('../src/payment/entities/index.ts').paymentEntities,

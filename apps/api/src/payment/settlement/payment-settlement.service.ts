@@ -13,7 +13,7 @@ import { lock } from '../../persistence/transaction-lock';
 
 import { registrationWait } from '../admission/payment-admission-pool';
 import { ATTEMPT_STATUS } from '../payment.constants';
-import { setInvoiceStatus, invoiceById, type InvoiceRow } from '../payment.repository';
+import { setInvoiceStatus, lockedInvoice, type SettlementInvoice } from '../payment.repository';
 import type { PaymentJob, PaymentOutcome } from '../payment.types';
 import { processReceipts } from './receipt-processing';
 import { decideSettlement } from './settlement-decision.util';
@@ -40,7 +40,7 @@ export class PaymentSettlementService {
       await lock(tx, `intake:${invoiceId}`);
       const pending = await settlement.pendingAttempt(tx, invoiceId);
       if (pending) await lock(tx, `receipt:${pending.id}`);
-      const invoice = await invoiceById(tx, invoiceId, true);
+      const invoice = await lockedInvoice(tx, invoiceId);
       if (pending) {
         await this.settleLocked(tx, invoice, pending.id, source);
         return 0;
@@ -57,7 +57,7 @@ export class PaymentSettlementService {
 
   private async expire(
     tx: EntityManager,
-    invoice: InvoiceRow,
+    invoice: SettlementInvoice,
     source: RefreshSource,
   ): Promise<void> {
     const invoiceId = invoice.id;
@@ -109,14 +109,14 @@ export class PaymentSettlementService {
       await lock(tx, `receipt:${attemptId}`);
       const attempt = await settlement.attemptInvoice(tx, attemptId);
       if (!attempt) return;
-      const invoice = await invoiceById(tx, attempt.invoice_id, true);
+      const invoice = await lockedInvoice(tx, attempt.invoice_id);
       await this.settleLocked(tx, invoice, attemptId, actor, job, recoveryClaimId);
     });
   }
 
   private async settleLocked(
     tx: EntityManager,
-    invoice: InvoiceRow,
+    invoice: SettlementInvoice,
     attemptId: string,
     actor: SettlementActor,
     job?: PaymentJob,
