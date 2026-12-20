@@ -1,6 +1,8 @@
 // nexxo-fp: 8aae282f
 import { Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
+
+import { insertCharge, findCharge } from './mock-provider.repository';
 import type { PaymentOutcome } from './payment.types';
 
 @Injectable()
@@ -8,11 +10,7 @@ export class MockProviderService {
   constructor(private readonly db: DataSource) {}
 
   async prepareCharge(attemptId: string, outcome: PaymentOutcome): Promise<void> {
-    await this.db.query(
-      `INSERT INTO mock_charges (attempt_id, transaction_id, outcome)
-       VALUES ($1, $2, $3) ON CONFLICT (attempt_id) DO NOTHING`,
-      [attemptId, `mock-${attemptId}`, outcome],
-    );
+    await insertCharge(this.db.manager, attemptId, outcome);
   }
 
   async result(
@@ -22,10 +20,7 @@ export class MockProviderService {
     transactionId: string;
     outcome: PaymentOutcome;
   }> {
-    const [charge] = await tx.query(
-      'SELECT transaction_id, outcome FROM mock_charges WHERE attempt_id = $1',
-      [attemptId],
-    );
+    const charge = await findCharge(tx, attemptId);
     if (!charge) throw new Error('Mock charge is missing');
     return { transactionId: charge.transaction_id, outcome: charge.outcome };
   }

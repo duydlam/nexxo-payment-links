@@ -1,4 +1,4 @@
-// nexxo-fp: 1f508ef8
+// nexxo-fp: 42565b6a
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -7,11 +7,12 @@ import type { DataSource } from 'typeorm';
 import { MockProviderService } from '../payment/mock-provider.service';
 import { PaymentService } from '../payment/payment.service';
 import { integration, testDb, testPayments } from '../testing';
-import { CreateInvoiceDto } from '../invoice/invoice.dto';
-import { InvoiceService } from '../invoice/invoice.service';
-import { InvoiceRepository } from '../invoice/invoice.repository';
+import { CreateInvoiceDto } from './dto/create-invoice.dto';
+import { InvoiceService } from './invoice.service';
+import { InvoiceCancellationService } from './invoice-cancellation.service';
+import { InvoiceRepository } from './invoice.repository';
 import { ReconciliationRepository } from '../reconciliation/reconciliation.repository';
-import { seed } from './seed';
+import { seed } from '../scripts/seed-local';
 
 describe('invoice input validation', () => {
   it('requires a nonblank description within 255 characters and integer minor units', async () => {
@@ -49,7 +50,13 @@ integration('merchant invoices and reconciliation', () => {
   beforeAll(async () => {
     db = await testDb();
     payments = testPayments(db, new MockProviderService(db));
-    merchant = new InvoiceService(db, payments, new InvoiceRepository());
+    const repository = new InvoiceRepository();
+    merchant = new InvoiceService(
+      db,
+      payments,
+      repository,
+      new InvoiceCancellationService(db, payments, repository),
+    );
     reads = new ReconciliationRepository(db);
     const rows = await db.query(
       `INSERT INTO merchants(email,display_name,password_hash) VALUES

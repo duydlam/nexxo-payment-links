@@ -1,17 +1,17 @@
-// nexxo-fp: 8ee4f8a0
+// nexxo-fp: e1f91fad
 import { randomBytes, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import { ConfigService } from '@nestjs/config';
-import { RedisService } from './redis/redis.service';
-import { redisDatabase } from './redis/redis-options';
+import { RedisService } from '../redis/redis.service';
+import { redisDatabase } from '../redis/redis-options';
 import { beforeAll, afterAll, expect, it, vi } from 'vitest';
 import type { DataSource } from 'typeorm';
-import { PaymentService } from './payment/payment.service';
-import { MockProviderService } from './payment/mock-provider.service';
-import { integration, testDb, testPayments } from './testing';
-import { OutboxRepository } from './outbox/outbox.repository';
-import { startScheduler } from './outbox/scheduler';
-import { PaymentScan } from './scan';
+import { PaymentService } from '../payment/payment.service';
+import { MockProviderService } from '../payment/mock-provider.service';
+import { integration, testDb, testPayments } from '../testing';
+import { OutboxRepository } from './outbox.repository';
+import { startScheduler } from './payment-scheduler.service';
+import { PaymentScan } from './payment-scan.service';
 
 integration('Outbox leases and recovery', () => {
   let db: DataSource, scan: PaymentScan, service: PaymentService;

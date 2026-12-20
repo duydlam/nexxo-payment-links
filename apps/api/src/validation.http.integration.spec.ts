@@ -12,6 +12,7 @@ import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { InvoiceController } from './invoice/invoice.controller';
+import { InvoiceCancellationService } from './invoice/invoice-cancellation.service';
 import { InvoiceRepository } from './invoice/invoice.repository';
 import { InvoiceService } from './invoice/invoice.service';
 import { MockProviderService } from './payment/mock-provider.service';
@@ -55,6 +56,7 @@ integration('validation rejection HTTP audit', () => {
         AuthService,
         InvoiceService,
         InvoiceRepository,
+        InvoiceCancellationService,
         {
           provide: MerchantRepository,
           useValue: new MerchantRepository(db.getRepository(MerchantEntity)),

@@ -1,7 +1,8 @@
 // nexxo-fp: 5c433b08
 import { Logger } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
-import { isPublicToken } from '../merchant/public-token';
+
+import { isPublicToken } from '../invoice/public-token.util';
 
 const logger = new Logger('PaymentAdmission');
 

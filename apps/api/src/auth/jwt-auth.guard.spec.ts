@@ -73,4 +73,18 @@ describe('JwtAuthGuard', () => {
       UnauthorizedException,
     );
   });
+
+  it.each([
+    {},
+    { sub: '', sid: 'session-1' },
+    { sub: 'merchant-1', sid: '' },
+    { sub: 1, sid: 'session-1' },
+    { sub: 'merchant-1', sid: null },
+  ])('rejects malformed identity claims %j', async (claims) => {
+    verifyAsync.mockResolvedValue(claims);
+    await expect(guard.canActivate(context('Bearer malformed'))).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(getSession).not.toHaveBeenCalled();
+  });
 });

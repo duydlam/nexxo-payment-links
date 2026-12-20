@@ -1,17 +1,10 @@
 // nexxo-fp: 62e0a212
 import { Body, Controller, Get, Headers, Param, Post, Req } from '@nestjs/common';
-import { IsIn } from 'class-validator';
-import { PaymentService } from './payment.service';
+
+import { ChargeDto } from './dto/charge.dto';
 import type { PaymentRequest } from './payment-admission.middleware';
-import type { PaymentMethod, PaymentOutcome, PaymentView } from './payment.types';
-
-class ChargeDto {
-  @IsIn(['card', 'bank', 'qr', 'wallet'])
-  method!: PaymentMethod;
-
-  @IsIn(['success', 'fail'])
-  outcome!: PaymentOutcome;
-}
+import { PaymentService } from './payment.service';
+import type { PaymentView } from './payment.types';
 
 @Controller('public')
 export class PaymentController {

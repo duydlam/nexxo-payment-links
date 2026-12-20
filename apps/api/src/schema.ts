@@ -1,6 +1,6 @@
 // nexxo-fp: 9392cf6e
 import { DataSource, type MigrationInterface, type QueryRunner } from 'typeorm';
-import { lock } from './shared';
+import { lock } from './persistence/transaction-lock';
 
 export class PaymentLinks1800000000000 implements MigrationInterface {
   async up(runner: QueryRunner) {

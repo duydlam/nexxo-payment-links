@@ -1,6 +1,7 @@
 // nexxo-fp: 22edcffb
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
+
 import { InvoiceEntity } from './invoice.entity';
 import type { InvoiceRow } from './invoice.types';
 

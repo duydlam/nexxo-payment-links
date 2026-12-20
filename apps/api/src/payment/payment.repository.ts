@@ -1,9 +1,15 @@
 // nexxo-fp: b3584bc9
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
-import { isPublicToken, publicLinkNotFound } from '../merchant/public-token';
+
+import { INVOICE_STATUS } from '../invoice/invoice.constants';
+import { isPublicToken, publicLinkNotFound } from '../invoice/public-token.util';
+import { OUTBOX_KIND } from '../outbox/outbox.constants';
+
 import { PaymentAttemptEntity, PaymentOutboxEntity } from './entities';
+import { ATTEMPT_STATUS } from './payment.constants';
 import type { InvoiceStatus, PaymentCommand, PaymentView } from './payment.types';
+
 export interface InvoiceRow {
   id: string;
   merchant_id: string;
@@ -13,11 +19,6 @@ export interface InvoiceRow {
   status: InvoiceStatus;
   expires_at: Date;
   merchant_name: string;
-}
-
-export async function databaseTime(tx: EntityManager): Promise<Date> {
-  const [row] = await tx.query('SELECT clock_timestamp() AS now');
-  return row.now as Date;
 }
 
 export async function invoiceById(
@@ -93,21 +94,21 @@ export async function insertAttempt(
     reference,
     method: command.method,
     outcome: command.outcome,
-    status: 'pending',
+    status: ATTEMPT_STATUS.PENDING,
     created_at: now,
     due_at: new Date(now.getTime() + config.delayMs),
     timeout_at: new Date(now.getTime() + config.timeoutMs),
   });
-  await setInvoiceStatus(tx, invoiceId, 'pending');
+  await setInvoiceStatus(tx, invoiceId, INVOICE_STATUS.PENDING);
   await tx.getRepository(PaymentOutboxEntity).insert([
     {
       attempt_id: id,
-      kind: 'MOCK_PROVIDER_RESULT',
+      kind: OUTBOX_KIND.MOCK_PROVIDER_RESULT,
       due_at: new Date(now.getTime() + config.delayMs),
     },
     {
       attempt_id: id,
-      kind: 'PAYMENT_TIMEOUT',
+      kind: OUTBOX_KIND.PAYMENT_TIMEOUT,
       due_at: new Date(now.getTime() + config.timeoutMs),
     },
   ]);
@@ -116,6 +117,7 @@ export async function insertAttempt(
 export async function lockInvoice(tx: EntityManager, invoiceId: string) {
   await tx.query('SELECT id FROM invoices WHERE id = $1 FOR UPDATE', [invoiceId]);
 }
+
 export async function setInvoiceStatus(
   tx: EntityManager,
   invoiceId: string,

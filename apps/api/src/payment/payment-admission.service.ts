@@ -2,21 +2,35 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, type EntityManager } from 'typeorm';
-import { audit, requestKey, saveKey, settings } from '../shared';
-import {
-  lockForCharge,
-  PaymentAdmissionPool,
-  type PaymentAdmission,
-} from './payment-admission-pool';
+
+import { AUDIT_EVENT } from '../audit/audit.constants';
+import { audit } from '../audit/audit.repository';
+import { settings } from '../config/payment-settings';
+import { INVOICE_STATUS } from '../invoice/invoice.constants';
+import { databaseTime } from '../persistence/database-time';
+import { requestKey, saveKey } from '../persistence/request-key.repository';
+
+import { PaymentAdmissionPool } from './payment-admission-pool';
+import { lockForCharge, type AdmittedInvoice } from './payment-admission.repository';
+import type { PaymentAdmission } from './payment-admission.transaction';
+import { ATTEMPT_STATUS, PAYMENT_REJECTION } from './payment.constants';
 import {
   lockInvoice,
   overlappingAttempt,
   invoiceById,
-  databaseTime,
   insertAttempt,
+  type InvoiceRow,
 } from './payment.repository';
 import type { PaymentCommand, PaymentView } from './payment.types';
+
 type Decision = { attemptId: string; initial?: PaymentView } | { rejection: string };
+type RequestKey = Awaited<ReturnType<typeof requestKey>>;
+interface ChargeContext {
+  tx: EntityManager;
+  invoice: AdmittedInvoice;
+  admittedAt: Date;
+  command: PaymentCommand;
+}
 
 @Injectable()
 export class PaymentAdmissionService {
@@ -24,6 +38,7 @@ export class PaymentAdmissionService {
     private readonly db: DataSource,
     @Optional() private readonly admissionPool?: PaymentAdmissionPool,
   ) {}
+
   async admit(
     token: string,
     key: string | undefined,
@@ -31,99 +46,123 @@ export class PaymentAdmissionService {
     receivedAt?: Date,
     admission?: PaymentAdmission,
   ): Promise<Decision> {
-    const transact = this.admissionPool ?? this.db;
     const decide = async (tx: EntityManager): Promise<Decision> => {
       const invoice = admission?.invoice ?? (await lockForCharge(tx, token));
       if (!invoice) {
-        await audit(tx, 'PAYMENT_REJECTED', {
-          reason: 'invalid_link',
-          details: { actor: 'payer' },
-        });
-        return { rejection: 'invalid_link' };
-      }
-      const admittedAt: Date = receivedAt ?? invoice.admitted_at;
-      const invoiceId: string = invoice.id;
-      const observedPending = invoice.status === 'pending';
-
-      const reject = async (reason: string): Promise<Decision> => {
-        await lockInvoice(tx, invoiceId);
-        await audit(tx, 'PAYMENT_REJECTED', {
-          invoiceId,
-          merchantId: invoice.merchant_id,
-          reason,
-          details: { actor: 'payer', amount: invoice.amount, currency: invoice.currency },
-        });
+        const reason = PAYMENT_REJECTION.INVALID_LINK;
+        await audit(tx, AUDIT_EVENT.PAYMENT_REJECTED, { reason, details: { actor: 'payer' } });
         return { rejection: reason };
-      };
-      if (!key?.trim()) return reject('missing_key');
-      const request = await requestKey(tx, 'payment', key, {
-        invoiceId,
-        method: command.method,
-        outcome: command.outcome,
-      });
-      if (request.mismatch) return reject('key_mismatch');
-
-      await lockInvoice(tx, invoiceId);
-      if (request.resultId || request.rejection) {
-        await audit(tx, 'PAYMENT_RETRY', {
-          invoiceId,
-          attemptId: request.resultId,
-          merchantId: invoice.merchant_id,
-          reason: request.rejection,
-          details: { actor: 'payer', amount: invoice.amount, currency: invoice.currency },
-        });
-        if (request.rejection) return reject(request.rejection);
-        if (request.resultId) return { attemptId: request.resultId };
       }
-
-      const current = await invoiceById(tx, invoiceId);
-      // A request arriving during a pending attempt is never queued for a later retry.
-      const overlap = await overlappingAttempt(tx, invoiceId, admittedAt);
-      let reason: string | undefined;
-      if (observedPending || overlap || current.status === 'pending') reason = 'pending';
-      else if (current.status !== 'unpaid') reason = current.status;
-      else if (admittedAt.getTime() >= current.expires_at.getTime()) reason = 'expired';
-      if (reason) {
-        await saveKey(tx, request.hash, { rejection: reason });
-        return reject(reason);
-      }
-
-      const now = await databaseTime(tx);
-      const config = settings();
-      const id = randomUUID();
-      const reference = randomUUID();
-      await insertAttempt(tx, invoiceId, command, id, reference, now, config);
-      await saveKey(tx, request.hash, { resultId: id });
-      await audit(tx, 'PAYMENT_STARTED', {
-        invoiceId,
-        attemptId: id,
-        merchantId: current.merchant_id,
-        details: {
-          actor: 'payer',
-          before: 'unpaid',
-          after: 'pending',
-          method: command.method,
-          amount: current.amount,
-          currency: current.currency,
-        },
-      });
-      return {
-        attemptId: id,
-        initial: {
-          reference,
-          status: 'pending',
-          invoice: {
-            merchantName: current.merchant_name,
-            description: current.description,
-            amount: current.amount,
-            currency: current.currency,
-            status: 'pending',
-            expiresAt: current.expires_at.toISOString(),
-          },
-        },
-      };
+      return this.decide(
+        { tx, invoice, command, admittedAt: receivedAt ?? invoice.admitted_at },
+        key,
+      );
     };
+    return admission ? admission.run(decide) : (this.admissionPool ?? this.db).transaction(decide);
+  }
 
-    return admission ? admission.run(decide) : transact.transaction(decide);
+  private async decide(ctx: ChargeContext, key?: string): Promise<Decision> {
+    const { tx, invoice, command } = ctx;
+    if (!key?.trim()) return this.reject(ctx, PAYMENT_REJECTION.MISSING_KEY);
+    const request = await requestKey(tx, 'payment', key, {
+      invoiceId: invoice.id,
+      method: command.method,
+      outcome: command.outcome,
+    });
+    if (request.mismatch) return this.reject(ctx, PAYMENT_REJECTION.KEY_MISMATCH);
+    await lockInvoice(tx, invoice.id);
+    if (request.resultId || request.rejection) return this.replay(ctx, request);
+    const current = await invoiceById(tx, invoice.id);
+    const reason = await this.rejectionReason(ctx, current);
+    if (reason) {
+      await saveKey(tx, request.hash, { rejection: reason });
+      return this.recordRejection(ctx, reason);
+    }
+    return this.startAttempt(ctx, current, request.hash);
+  }
+
+  private async rejectionReason(
+    { tx, invoice, admittedAt }: ChargeContext,
+    current: InvoiceRow,
+  ): Promise<string | undefined> {
+    // A charge observed during another attempt cannot become a later retry.
+    if (
+      invoice.status === INVOICE_STATUS.PENDING ||
+      current.status === INVOICE_STATUS.PENDING ||
+      (await overlappingAttempt(tx, invoice.id, admittedAt))
+    )
+      return INVOICE_STATUS.PENDING;
+    if (current.status !== INVOICE_STATUS.UNPAID) return current.status;
+    if (admittedAt >= current.expires_at) return INVOICE_STATUS.EXPIRED;
+    return undefined;
+  }
+
+  private auditContext({ invoice }: ChargeContext) {
+    return {
+      invoiceId: invoice.id,
+      merchantId: invoice.merchant_id,
+      details: { actor: 'payer', amount: invoice.amount, currency: invoice.currency },
+    };
+  }
+
+  private async replay(ctx: ChargeContext, request: RequestKey): Promise<Decision> {
+    await audit(ctx.tx, AUDIT_EVENT.PAYMENT_RETRY, {
+      ...this.auditContext(ctx),
+      attemptId: request.resultId,
+      reason: request.rejection,
+    });
+    if (request.rejection) return this.recordRejection(ctx, request.rejection);
+    if (!request.resultId) throw new Error('Missing stored attempt');
+    return { attemptId: request.resultId };
+  }
+
+  private async reject(ctx: ChargeContext, reason: string): Promise<Decision> {
+    await lockInvoice(ctx.tx, ctx.invoice.id);
+    return this.recordRejection(ctx, reason);
+  }
+
+  private async recordRejection(ctx: ChargeContext, reason: string): Promise<Decision> {
+    await audit(ctx.tx, AUDIT_EVENT.PAYMENT_REJECTED, { ...this.auditContext(ctx), reason });
+    return { rejection: reason };
+  }
+
+  private async startAttempt(
+    ctx: ChargeContext,
+    current: InvoiceRow,
+    hash: string,
+  ): Promise<Decision> {
+    const { tx, command } = ctx;
+    const now = await databaseTime(tx);
+    const id = randomUUID();
+    const reference = randomUUID();
+    await insertAttempt(tx, current.id, command, id, reference, now, settings());
+    await saveKey(tx, hash, { resultId: id });
+    const fields = this.auditContext(ctx);
+    await audit(tx, AUDIT_EVENT.PAYMENT_STARTED, {
+      ...fields,
+      attemptId: id,
+      details: {
+        ...fields.details,
+        before: INVOICE_STATUS.UNPAID,
+        after: INVOICE_STATUS.PENDING,
+        method: command.method,
+      },
+    });
+    return { attemptId: id, initial: this.pendingView(current, reference) };
+  }
+
+  private pendingView(invoice: InvoiceRow, reference: string): PaymentView {
+    return {
+      reference,
+      status: ATTEMPT_STATUS.PENDING,
+      invoice: {
+        merchantName: invoice.merchant_name,
+        description: invoice.description,
+        amount: invoice.amount,
+        currency: invoice.currency,
+        status: INVOICE_STATUS.PENDING,
+        expiresAt: invoice.expires_at.toISOString(),
+      },
+    };
   }
 }

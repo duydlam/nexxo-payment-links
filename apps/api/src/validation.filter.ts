@@ -7,8 +7,10 @@ import {
   type ExceptionFilter,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+
+import { AUDIT_EVENT } from './audit/audit.constants';
+import { audit } from './audit/audit.repository';
 import { auditRejectedCharge } from './payment/rejection-audit';
-import { audit } from './shared';
 
 interface RequestInfo {
   method: string;
@@ -35,7 +37,7 @@ export class InvoiceValidationFilter implements ExceptionFilter {
       // Express accepts case differences and a trailing slash on these routes.
       if (/^\/api\/invoices\/?$/i.test(req.path) && req.user) {
         try {
-          await audit(this.db.manager, 'INVOICE_CREATE_REJECTED', {
+          await audit(this.db.manager, AUDIT_EVENT.INVOICE_CREATE_REJECTED, {
             merchantId: req.user.sub,
             reason: 'invalid_payload',
             details: { actor: 'merchant' },

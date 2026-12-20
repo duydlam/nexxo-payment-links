@@ -1,6 +1,7 @@
 // nexxo-fp: da9586fc
 import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { InvoiceCancellationService } from './invoice/invoice-cancellation.service';
 import { InvoiceRepository } from './invoice/invoice.repository';
 import { InvoiceService } from './invoice/invoice.service';
 import { MockProviderService } from './payment/mock-provider.service';
@@ -40,7 +41,13 @@ integration('payment link boundaries', () => {
     );
     merchantId = row.id;
     payments = testPayments(db, new MockProviderService(db));
-    merchant = new InvoiceService(db, payments, new InvoiceRepository());
+    const repository = new InvoiceRepository();
+    merchant = new InvoiceService(
+      db,
+      payments,
+      repository,
+      new InvoiceCancellationService(db, payments, repository),
+    );
   });
 
   afterAll(async () => {

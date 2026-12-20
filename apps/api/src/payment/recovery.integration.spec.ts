@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { OutboxRepository } from '../outbox/outbox.repository';
-import { PaymentScan } from '../scan';
+import { PaymentScan } from '../outbox/payment-scan.service';
 import { integration, testDb, testPayments } from '../testing';
 import { MockProviderService } from './mock-provider.service';
 import { PaymentService } from './payment.service';

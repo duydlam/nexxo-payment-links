@@ -1,5 +1,6 @@
 // nexxo-fp: 8776ea54
 import { expect, it, vi } from 'vitest';
+import { InvoiceCancellationService } from './invoice/invoice-cancellation.service';
 import { InvoiceRepository } from './invoice/invoice.repository';
 import { InvoiceService } from './invoice/invoice.service';
 import { MockProviderService } from './payment/mock-provider.service';
@@ -10,7 +11,13 @@ integration('merchant list refresh', () => {
     const db = await testDb();
     try {
       const payments = testPayments(db, new MockProviderService(db));
-      const merchant = new InvoiceService(db, payments, new InvoiceRepository());
+      const repository = new InvoiceRepository();
+      const merchant = new InvoiceService(
+        db,
+        payments,
+        repository,
+        new InvoiceCancellationService(db, payments, repository),
+      );
       const [{ id }] = await db.query(
         "INSERT INTO merchants(email,display_name,password_hash) VALUES('list@example.test','List','unused') RETURNING id",
       );

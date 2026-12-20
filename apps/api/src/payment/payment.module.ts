@@ -1,15 +1,16 @@
 // nexxo-fp: 3ba44721
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+
 import { paymentEntities } from './entities';
 import { MockProviderService } from './mock-provider.service';
+import { PaymentAdmissionPool } from './payment-admission-pool';
 import { PaymentAdmissionService } from './payment-admission.service';
 import { PaymentSettlementService } from './payment-settlement.service';
-import { PaymentRepository } from './payment.repository';
-import { ProviderDeliveryService } from './provider-delivery.service';
 import { PaymentController } from './payment.controller';
-import { PaymentAdmissionPool } from './payment-admission-pool';
+import { PaymentRepository } from './payment.repository';
 import { PaymentService } from './payment.service';
+import { ProviderDeliveryService } from './provider-delivery.service';
 
 @Module({
   imports: [TypeOrmModule.forFeature([...paymentEntities])],

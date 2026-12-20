@@ -1,6 +1,10 @@
 // nexxo-fp: f77dd344
 import 'reflect-metadata';
-import { ValidationPipe } from '@nestjs/common';
+import {
+  type INestApplication,
+  type INestApplicationContext,
+  ValidationPipe,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DataSource } from 'typeorm';
@@ -9,9 +13,9 @@ import { AppModule } from './app/app.module';
 import { PaymentAdmissionPool } from './payment/payment-admission-pool';
 import { paymentAdmissionMiddleware } from './payment/payment-admission.middleware';
 import { migrate } from './schema';
-import { PaymentScheduler } from './outbox/scheduler';
-import { settings } from './shared';
-import { seed } from './merchant/seed';
+import { PaymentScheduler } from './outbox/payment-scheduler.service';
+import { settings } from './config/payment-settings';
+import { seed } from './scripts/seed-local';
 
 async function bootstrap(): Promise<void> {
   const mode = process.argv[2] ?? 'api';
@@ -21,18 +25,7 @@ async function bootstrap(): Promise<void> {
   const config = app.get(ConfigService);
   settings();
   if (mode === 'seed' || mode === 'clean') {
-    if (
-      config.get<string>('NODE_ENV') !== 'development' ||
-      config.get<string>('DB_HOST') !== 'postgres' ||
-      config.get<string>('DB_NAME') !== 'nexxo_local' ||
-      config.get<string>('LOCAL_SEED') !== 'enabled'
-    )
-      throw new Error('Seed requires local Compose');
-    try {
-      await seed(db, mode === 'clean');
-    } finally {
-      await app.close();
-    }
+    await runLocalSeed(app, mode === 'clean');
     return;
   }
   await migrate(db);
@@ -46,7 +39,31 @@ async function bootstrap(): Promise<void> {
     return;
   }
   if (!http) throw new Error('Invalid process mode');
-  const admission = app.get(PaymentAdmissionPool);
+  await startApi(http, config, db);
+}
+
+async function runLocalSeed(app: INestApplicationContext, clean: boolean): Promise<void> {
+  const config = app.get(ConfigService);
+  const db = app.get(DataSource);
+  if (
+    config.get<string>('NODE_ENV') !== 'development' ||
+    config.get<string>('DB_HOST') !== 'postgres' ||
+    config.get<string>('DB_NAME') !== 'nexxo_local' ||
+    config.get<string>('LOCAL_SEED') !== 'enabled'
+  )
+    throw new Error('Seed requires local Compose');
+  try {
+    await seed(db, clean);
+  } finally {
+    await app.close();
+  }
+}
+async function startApi(
+  http: INestApplication,
+  config: ConfigService,
+  db: DataSource,
+): Promise<void> {
+  const admission = http.get(PaymentAdmissionPool);
   await admission.prepare();
   http.setGlobalPrefix('api');
   http.enableCors({
@@ -58,7 +75,7 @@ async function bootstrap(): Promise<void> {
   http.useGlobalPipes(
     new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
   );
-  app.enableShutdownHooks();
+  http.enableShutdownHooks();
   await http.listen(Number(config.get<string>('PORT') ?? 3000), '0.0.0.0');
 }
 

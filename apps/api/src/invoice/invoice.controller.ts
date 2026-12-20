@@ -1,9 +1,11 @@
 // nexxo-fp: 4642d296
 import { Body, Controller, Get, Headers, Param, Post, UseGuards } from '@nestjs/common';
+
+import type { RequestIdentity } from '../auth/auth.types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import type { RequestIdentity } from '../auth/auth.types';
-import { CreateInvoiceDto } from './invoice.dto';
+
+import { CreateInvoiceDto } from './dto/create-invoice.dto';
 import { InvoiceService } from './invoice.service';
 import type { Invoice } from './invoice.types';
 

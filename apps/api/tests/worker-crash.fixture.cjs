@@ -8,7 +8,7 @@ const { DataSource } = require('typeorm');
 const { MockProviderService } = require('../src/payment/mock-provider.service.ts');
 const { PaymentService } = require('../src/payment/payment.service.ts');
 const { OutboxRepository } = require('../src/outbox/outbox.repository.ts');
-const { PaymentScan } = require('../src/scan.ts');
+const { PaymentScan } = require('../src/outbox/payment-scan.service.ts');
 
 async function main() {
   const [database, mode] = process.argv.slice(2);

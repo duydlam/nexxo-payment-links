@@ -1,24 +1,19 @@
 // nexxo-fp: 5427e062
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
-import { publicLinkNotFound } from '../merchant/public-token';
+
+import { publicLinkNotFound } from '../invoice/public-token.util';
+
 import { PaymentAdmissionService } from './payment-admission.service';
-import { PaymentRepository } from './payment.repository';
+import type { PaymentAdmission } from './payment-admission.transaction';
 import { PaymentSettlementService } from './payment-settlement.service';
-import { ProviderDeliveryService } from './provider-delivery.service';
-import type { PaymentAdmission } from './payment-admission-pool';
+import { PAYMENT_REJECTION, PAYMENT_REJECTION_MESSAGES } from './payment.constants';
+import { PaymentRepository } from './payment.repository';
 import type { PaymentCommand, PaymentJob, PaymentOutcome, PaymentView } from './payment.types';
-const messages: Record<string, string> = {
-  missing_key: 'Idempotency-Key là bắt buộc',
-  key_mismatch: 'Idempotency-Key đã được dùng cho yêu cầu khác',
-  pending: 'Hóa đơn đang được xử lý',
-  paid: 'Hóa đơn đã được thanh toán',
-  cancelled: 'Hóa đơn đã bị hủy',
-  expired: 'Payment link đã hết hạn',
-};
+import { ProviderDeliveryService } from './provider-delivery.service';
 
 function rejectionError(reason: string): Error {
-  const message = messages[reason] ?? 'Không thể thanh toán hóa đơn';
-  return reason === 'missing_key'
+  const message = PAYMENT_REJECTION_MESSAGES[reason] ?? 'Không thể thanh toán hóa đơn';
+  return reason === PAYMENT_REJECTION.MISSING_KEY
     ? new BadRequestException(message)
     : new ConflictException(message);
 }
@@ -40,7 +35,7 @@ export class PaymentService {
   ): Promise<PaymentView> {
     const decision = await this.admission.admit(token, key, command, receivedAt, admission);
     if ('rejection' in decision) {
-      if (decision.rejection === 'invalid_link') throw publicLinkNotFound();
+      if (decision.rejection === PAYMENT_REJECTION.INVALID_LINK) throw publicLinkNotFound();
       await this.refresh(await this.reads.invoiceId(token));
       throw rejectionError(decision.rejection);
     }

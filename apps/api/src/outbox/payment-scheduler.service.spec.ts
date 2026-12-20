@@ -1,9 +1,9 @@
-// nexxo-fp: 4a2ac0ef
+// nexxo-fp: 7c35ce5b
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { PaymentScan } from '../scan';
-import { PaymentScheduler } from './scheduler';
+import { PaymentScan } from './payment-scan.service';
+import { PaymentScheduler } from './payment-scheduler.service';
 
 const jobs = vi.hoisted(() => ({
   schedule: vi.fn(),

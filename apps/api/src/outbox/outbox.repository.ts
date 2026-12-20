@@ -1,11 +1,16 @@
 // nexxo-fp: ff630799
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+
+import { AUDIT_EVENT } from '../audit/audit.constants';
+import { audit } from '../audit/audit.repository';
+import { settings } from '../config/payment-settings';
 import type { PaymentJob } from '../payment/payment.types';
-import { audit, settings } from '../shared';
+
+import { CLAIM_BATCH_SIZE, SWEEP_BATCH_SIZE, OUTBOX_STATUS } from './outbox.constants';
 
 export type Claim = PaymentJob & { retries: number; status: string };
-type Recovery = Pick<PaymentJob, 'id' | 'attempt_id' | 'claim_id'>;
+export type Recovery = Pick<PaymentJob, 'id' | 'attempt_id' | 'claim_id'>;
 
 // Keep claim selection, lease checks and retry updates atomic in PostgreSQL.
 @Injectable()
@@ -19,7 +24,7 @@ export class OutboxRepository {
    SELECT id FROM outbox
    WHERE (status IN ('PENDING','RETRY') AND due_at<=now())
       OR (status='PROCESSING' AND locked_until<=now())
-   ORDER BY due_at,id LIMIT 16 FOR UPDATE SKIP LOCKED
+   ORDER BY due_at,id LIMIT ${CLAIM_BATCH_SIZE} FOR UPDATE SKIP LOCKED
  ), taken AS (
    UPDATE outbox o SET
     status=CASE WHEN o.status='PROCESSING' AND retries >= $1 THEN 'FAILED' ELSE 'PROCESSING' END,
@@ -33,13 +38,21 @@ export class OutboxRepository {
  ) SELECT * FROM taken`,
         [retries, leaseMs, recoveryMs],
       );
-      for (const row of rows)
-        if (row.status === 'FAILED' || row.retries > 0)
-          await audit(tx, 'OUTBOX_' + row.status, {
+      // Serialize audit inserts on this transaction connection.
+      for (const row of rows) {
+        if (row.status !== OUTBOX_STATUS.FAILED && !row.retries) continue;
+        await audit(
+          tx,
+          row.status === OUTBOX_STATUS.FAILED
+            ? AUDIT_EVENT.OUTBOX_FAILED
+            : AUDIT_EVENT.OUTBOX_PROCESSING,
+          {
             attemptId: row.attempt_id,
             details: { actor: 'system', kind: row.kind, retries: row.retries },
-          });
-      return rows.filter((row) => row.status === 'PROCESSING');
+          },
+        );
+      }
+      return rows.filter((row) => row.status === OUTBOX_STATUS.PROCESSING);
     });
   }
 
@@ -59,14 +72,24 @@ export class OutboxRepository {
  FROM locked WHERE outbox.id=locked.id AND claim_id=$2 AND status='PROCESSING'
  AND locked_until>clock_timestamp() RETURNING outbox.id)
  SELECT * FROM changed`,
-        [job.id, job.claim_id, exhausted ? 'FAILED' : 'RETRY', reason, delay],
+        [
+          job.id,
+          job.claim_id,
+          exhausted ? OUTBOX_STATUS.FAILED : OUTBOX_STATUS.RETRY,
+          reason,
+          delay,
+        ],
       );
       if (rows.length)
-        await audit(tx, exhausted ? 'OUTBOX_FAILED' : 'OUTBOX_RETRY_SCHEDULED', {
-          attemptId: job.attempt_id,
-          reason,
-          details: { actor: 'system', kind: job.kind, retries: job.retries },
-        });
+        await audit(
+          tx,
+          exhausted ? AUDIT_EVENT.OUTBOX_FAILED : AUDIT_EVENT.OUTBOX_RETRY_SCHEDULED,
+          {
+            attemptId: job.attempt_id,
+            reason,
+            details: { actor: 'system', kind: job.kind, retries: job.retries },
+          },
+        );
     });
   }
 
@@ -89,7 +112,7 @@ export class OutboxRepository {
  )
  AND EXISTS(SELECT 1 FROM receipts r WHERE r.attempt_id=a.id AND r.processed_at IS NULL
    AND (a.status<>'pending' OR r.received_at<a.timeout_at))
- ORDER BY m.failed_at LIMIT 16 FOR UPDATE OF m SKIP LOCKED
+ ORDER BY m.failed_at LIMIT ${CLAIM_BATCH_SIZE} FOR UPDATE OF m SKIP LOCKED
  ), claimed AS (
  UPDATE outbox o SET recoveries=recoveries+CASE WHEN o.status='FAILED' THEN 1 ELSE 0 END,
    recover_at=clock_timestamp()+$2 * interval '1 millisecond',claim_id=gen_random_uuid()
@@ -117,9 +140,9 @@ export class OutboxRepository {
         [id, claimId, reason, recoveryMs, attemptId],
       );
       if (rows.length)
-        await audit(tx, 'OUTBOX_RECOVERY_FAILED', {
+        await audit(tx, AUDIT_EVENT.OUTBOX_RECOVERY_FAILED, {
           attemptId,
-          reason: reason,
+          reason,
           details: { actor: 'system', outboxId: id },
         });
     });
@@ -138,6 +161,6 @@ export class OutboxRepository {
  WHERE m.attempt_id=a.id AND m.kind='MOCK_PROVIDER_RESULT' AND t.kind='PAYMENT_TIMEOUT'
  AND m.status='FAILED' AND t.status='FAILED' AND EXISTS (
  SELECT 1 FROM receipts r WHERE r.attempt_id=a.id AND r.processed_at IS NULL AND r.received_at<a.timeout_at))
- LIMIT 100`);
+ LIMIT ${SWEEP_BATCH_SIZE}`);
   }
 }

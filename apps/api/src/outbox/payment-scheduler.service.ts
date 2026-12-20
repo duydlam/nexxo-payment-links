@@ -1,10 +1,18 @@
-// nexxo-fp: bc89146f
+// nexxo-fp: 391f71a7
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
-import { Queue, Worker } from 'bullmq';
 import { ConfigService } from '@nestjs/config';
-import { redisOptions } from '../redis/redis-options';
+import { Queue, Worker } from 'bullmq';
+
 import { settings } from '../config/payment-settings';
-import { PaymentScan } from '../scan';
+import { redisOptions } from '../redis/redis-options';
+
+import {
+  PAYMENT_QUEUE,
+  PAYMENT_SCAN_JOB,
+  SCAN_HISTORY_LIMIT,
+  SCAN_CONCURRENCY,
+} from './outbox.constants';
+import { PaymentScan } from './payment-scan.service';
 
 const logger = new Logger('PaymentScheduler');
 export async function startScheduler(
@@ -19,8 +27,8 @@ export async function startScheduler(
       maxRetriesPerRequest: null,
     },
   };
-  const queue = new Queue('payments', opts);
-  const worker = new Worker('payments', run, { ...opts, concurrency: 1 });
+  const queue = new Queue(PAYMENT_QUEUE, opts);
+  const worker = new Worker(PAYMENT_QUEUE, run, { ...opts, concurrency: SCAN_CONCURRENCY });
   const logError = () => logger.error('Payment queue unavailable or scan failed');
   queue.on('error', logError);
   worker.on('error', logError);
@@ -34,9 +42,12 @@ export async function startScheduler(
   };
   try {
     await queue.upsertJobScheduler(
-      'scan',
+      PAYMENT_SCAN_JOB,
       { every: settings().intervalMs },
-      { name: 'scan', opts: { removeOnComplete: 20, removeOnFail: 20 } },
+      {
+        name: PAYMENT_SCAN_JOB,
+        opts: { removeOnComplete: SCAN_HISTORY_LIMIT, removeOnFail: SCAN_HISTORY_LIMIT },
+      },
     );
 
     return { queue, worker, close };

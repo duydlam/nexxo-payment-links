@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import type { DataSource } from 'typeorm';
 import { expect, it } from 'vitest';
 import { OutboxRepository } from '../outbox/outbox.repository';
-import { PaymentScan } from '../scan';
+import { PaymentScan } from '../outbox/payment-scan.service';
 import { integration, testDb, testPayments } from '../testing';
 import { MockProviderService } from './mock-provider.service';
 

@@ -1,11 +1,13 @@
 // nexxo-fp: 39345be6
+import type { INVOICE_STATUS, CURRENCY } from './invoice.constants';
+
 export interface Invoice {
   id: string;
   token: string;
   description: string;
   amount: string;
-  currency: 'VND' | 'USD';
-  status: 'unpaid' | 'pending' | 'paid' | 'expired' | 'cancelled';
+  currency: (typeof CURRENCY)[keyof typeof CURRENCY];
+  status: (typeof INVOICE_STATUS)[keyof typeof INVOICE_STATUS];
   expiresAt: Date;
   createdAt: Date;
 }
@@ -19,17 +21,4 @@ export interface InvoiceRow {
   status: Invoice['status'];
   expires_at: Date;
   created_at: Date;
-}
-
-export function invoiceView(row: InvoiceRow): Invoice {
-  return {
-    id: row.id,
-    token: row.token,
-    description: row.description,
-    amount: row.amount,
-    currency: row.currency,
-    status: row.status,
-    expiresAt: row.expires_at,
-    createdAt: row.created_at,
-  };
 }

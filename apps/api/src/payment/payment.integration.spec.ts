@@ -2,7 +2,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { lock, settings } from '../shared';
+import { lock } from '../persistence/transaction-lock';
+import { settings } from '../config/payment-settings';
 import { integration, testDb, testPayments } from '../testing';
 import { MockProviderService } from './mock-provider.service';
 import { PaymentService } from './payment.service';

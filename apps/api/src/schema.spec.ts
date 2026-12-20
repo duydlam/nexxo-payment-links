@@ -3,7 +3,9 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { DataSource } from 'typeorm';
 import { integration, testDb } from './testing';
 import { migrate } from './schema';
-import { lock, requestKey, saveKey, settings } from './shared';
+import { lock } from './persistence/transaction-lock';
+import { requestKey, saveKey } from './persistence/request-key.repository';
+import { settings } from './config/payment-settings';
 
 integration('PostgreSQL invariants', () => {
   let db: DataSource;

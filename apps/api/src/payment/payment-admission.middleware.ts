@@ -1,76 +1,98 @@
 // nexxo-fp: 55b6244f
-import type { DataSource } from 'typeorm';
-import { ServiceUnavailableException } from '@nestjs/common';
-import { auditRejectedCharge } from './rejection-audit';
+import { HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { PaymentAdmission, PaymentAdmissionPool } from './payment-admission-pool';
+import type { DataSource } from 'typeorm';
 
-const bodyReadTimeoutMs = 5000;
+import type { PaymentAdmissionPool } from './payment-admission-pool';
+import type { PaymentAdmission } from './payment-admission.transaction';
+import { BODY_READ_TIMEOUT_MS } from './payment.constants';
+import { auditRejectedCharge } from './rejection-audit';
 
 export interface PaymentRequest extends IncomingMessage {
   paymentReceivedAt?: Date;
   paymentAdmission?: PaymentAdmission;
 }
 
+type Next = (error?: unknown) => void;
+const CHARGE_PATH = /^\/api\/public\/([^/]+)\/charge\/?$/i;
+
+function chargeToken(request: PaymentRequest): string | undefined {
+  if (request.method !== 'POST') return undefined;
+  const path = (request.url ?? '').split('?')[0];
+  const match = CHARGE_PATH.exec(path);
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  } // The router rejects malformed URL parameters.
+}
+
 export function paymentAdmissionMiddleware(pool: PaymentAdmissionPool, db: DataSource) {
-  return (request: PaymentRequest, response: ServerResponse, next: (error?: unknown) => void) => {
-    const path = (request.url ?? '').split('?')[0];
-    const match = /^\/api\/public\/([^/]+)\/charge\/?$/i.exec(path);
-    if (request.method !== 'POST' || !match) {
-      next();
-      return;
-    }
+  return (request: PaymentRequest, response: ServerResponse, next: Next) => {
     const receivedAt = new Date();
     const started = performance.now();
+    const token = chargeToken(request);
+    if (!token) return next();
     request.paymentReceivedAt = receivedAt;
-    let closed = false;
-    let admission: PaymentAdmission | undefined;
-    let timer: NodeJS.Timeout | undefined;
-    const close = () => {
-      closed = true;
-      if (timer) clearTimeout(timer);
-      if (admission) void admission.close().catch(() => undefined);
-    };
-    request.once('aborted', close);
-    response.once('close', close);
-    response.once('finish', close);
+    const lifetime = new AdmissionLifetime(request, response);
+    void reserveCharge(pool, db, lifetime, { token, receivedAt, started }, next);
+  };
+}
 
-    void (async () => {
-      let token: string;
-      try {
-        token = decodeURIComponent(match[1]);
-      } catch {
-        // Let the router reject malformed URL parameters.
-        if (!closed) next();
-        return;
-      }
-      try {
-        admission = await pool.admit(token, receivedAt, started);
-        if (closed) {
-          if (admission) await admission.close();
-          return;
-        }
-        request.paymentAdmission = admission;
-        if (admission) {
-          // A client cannot reserve the expiry lock indefinitely by sending
-          // headers and withholding its body.
-          timer = setTimeout(() => {
-            if (!admission?.isOpen) return;
-            close();
-            void auditRejectedCharge(db, token, 'body_timeout');
-            response.writeHead(408, { Connection: 'close' });
-            response.end();
-          }, bodyReadTimeoutMs);
-          timer.unref();
-        }
-        next();
-      } catch (error) {
-        if (!closed) {
-          if (error instanceof ServiceUnavailableException)
-            void auditRejectedCharge(db, token, 'admission_unavailable');
-          next(error);
-        }
-      }
-    })();
+async function reserveCharge(
+  pool: PaymentAdmissionPool,
+  db: DataSource,
+  lifetime: AdmissionLifetime,
+  { token, receivedAt, started }: { token: string; receivedAt: Date; started: number },
+  next: Next,
+): Promise<void> {
+  try {
+    const admission = await pool.admit(token, receivedAt, started);
+    if (lifetime.closed) {
+      await admission?.close();
+      return;
+    }
+    if (admission)
+      lifetime.attach(admission, () => void auditRejectedCharge(db, token, 'body_timeout'));
+    next();
+  } catch (error) {
+    if (lifetime.closed) return;
+    if (error instanceof ServiceUnavailableException)
+      void auditRejectedCharge(db, token, 'admission_unavailable');
+    next(error);
+  }
+}
+
+// The request can disconnect before the pool has finished opening a transaction.
+class AdmissionLifetime {
+  closed = false;
+  private timer?: NodeJS.Timeout;
+  constructor(
+    private readonly request: PaymentRequest,
+    private readonly response: ServerResponse,
+  ) {
+    request.once('aborted', this.close);
+    response.once('close', this.close);
+    response.once('finish', this.close);
+  }
+
+  attach(admission: PaymentAdmission, onTimeout: () => void): void {
+    this.request.paymentAdmission = admission;
+    this.timer = setTimeout(() => {
+      if (!admission.isOpen) return;
+      this.close();
+      onTimeout();
+      this.response.writeHead(HttpStatus.REQUEST_TIMEOUT, { Connection: 'close' });
+      this.response.end();
+    }, BODY_READ_TIMEOUT_MS);
+    this.timer.unref();
+  }
+
+  private readonly close = (): void => {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.timer) clearTimeout(this.timer);
+    void this.request.paymentAdmission?.close().catch(() => undefined);
   };
 }

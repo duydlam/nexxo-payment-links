@@ -10,7 +10,7 @@ import { RedisService } from '../redis/redis.service';
 import { MerchantRepository } from '../merchant/repositories/merchant.repository';
 import { MerchantEntity } from '../merchant/entities/merchant.entity';
 import { integration, testDb } from '../testing';
-import { RegisterDto } from './auth.dto';
+import { RegisterDto } from './dto/auth.dto';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
 

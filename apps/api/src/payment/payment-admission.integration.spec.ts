@@ -8,7 +8,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { OutboxRepository } from '../outbox/outbox.repository';
-import { PaymentScan } from '../scan';
+import { PaymentScan } from '../outbox/payment-scan.service';
 import { integration, testDb, testPayments } from '../testing';
 import { MockProviderService } from './mock-provider.service';
 import { PaymentAdmissionPool } from './payment-admission-pool';

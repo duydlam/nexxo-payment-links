@@ -2,7 +2,11 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+
 import { redisOptions } from './redis-options';
+import { REDIS_MAX_RETRIES_PER_REQUEST } from './redis.constants';
+
+const MERCHANT_SESSION_KEY_PREFIX = 'merchant-session:';
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
@@ -13,7 +17,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       ...redisOptions(config),
       keyPrefix: config.get<string>('REDIS_KEY_PREFIX') || undefined,
       lazyConnect: true,
-      maxRetriesPerRequest: 1,
+      maxRetriesPerRequest: REDIS_MAX_RETRIES_PER_REQUEST,
     });
   }
 
@@ -30,15 +34,19 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async setSession(sessionId: string, merchantId: string, expiresAt: number): Promise<void> {
-    await this.client.set('merchant-session:' + sessionId, merchantId, 'EXAT', expiresAt);
+    await this.client.set(this.sessionKey(sessionId), merchantId, 'EXAT', expiresAt);
   }
 
   getSession(sessionId: string): Promise<string | null> {
-    return this.client.get('merchant-session:' + sessionId);
+    return this.client.get(this.sessionKey(sessionId));
   }
 
   async deleteSession(sessionId: string): Promise<void> {
-    await this.client.del('merchant-session:' + sessionId);
+    await this.client.del(this.sessionKey(sessionId));
+  }
+
+  private sessionKey(sessionId: string): string {
+    return `${MERCHANT_SESSION_KEY_PREFIX}${sessionId}`;
   }
 
   async onModuleDestroy(): Promise<void> {

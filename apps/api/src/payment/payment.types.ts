@@ -1,8 +1,13 @@
 // nexxo-fp: 285c3810
-export type PaymentMethod = 'card' | 'bank' | 'qr' | 'wallet';
-export type PaymentOutcome = 'success' | 'fail';
-export type AttemptStatus = 'pending' | 'failed' | 'succeeded';
-export type InvoiceStatus = 'unpaid' | 'pending' | 'paid' | 'cancelled' | 'expired';
+import type { INVOICE_STATUS } from '../invoice/invoice.constants';
+
+import type { ATTEMPT_STATUS, PAYMENT_METHOD, PAYMENT_OUTCOME } from './payment.constants';
+
+type ValueOf<T> = T[keyof T];
+export type PaymentMethod = ValueOf<typeof PAYMENT_METHOD>;
+export type PaymentOutcome = ValueOf<typeof PAYMENT_OUTCOME>;
+export type AttemptStatus = ValueOf<typeof ATTEMPT_STATUS>;
+export type InvoiceStatus = ValueOf<typeof INVOICE_STATUS>;
 
 export interface PaymentCommand {
   method: PaymentMethod;
