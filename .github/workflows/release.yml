@@ -4,6 +4,12 @@ name: Release
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'agent-log/**'
+      - 'evidence/**'
+      - '**/*.md'
+      - '**/*.mdx'
 
 permissions:
   contents: read
