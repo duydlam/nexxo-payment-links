@@ -1,4 +1,5 @@
 // nexxo-fp: e590e462
+import * as jobs from '../../outbox/job.repository';
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
@@ -34,12 +35,12 @@ export class MockProviderResultStrategy implements PaymentJobStrategy {
   private async persistDelivery(job: PaymentJob): Promise<void> {
     await this.db.transaction(async (tx) => {
       await lock(tx, `receipt:${job.attempt_id}`);
-      if (!(await settlement.ownsJob(tx, job))) return;
+      if (!(await jobs.ownsJob(tx, job))) return;
       if (await settlement.hasReceipt(tx, job.attempt_id)) return;
 
       const result = await this.provider.result(tx, job.attempt_id);
       const receivedAt = await databaseTime(tx);
-      if (!(await settlement.ownsJob(tx, job))) return;
+      if (!(await jobs.ownsJob(tx, job))) return;
       await settlement.insertReceipt(
         tx,
         job.attempt_id,

@@ -7,7 +7,7 @@ import { settings } from '../../src/config/payment-settings';
 import { integration, testDb, testPayments } from '../testing';
 import { MockProviderService } from '../../src/payment/provider/mock-provider.service';
 import { PaymentService } from '../../src/payment/payment.service';
-import type { PaymentMethod, PaymentOutcome } from '../../src/payment/payment.types';
+import type { PaymentJob, PaymentMethod, PaymentOutcome } from '../../src/payment/payment.types';
 
 integration('Payment flow against PostgreSQL', () => {
   let db: DataSource;
@@ -59,7 +59,7 @@ integration('Payment flow against PostgreSQL', () => {
     return Number(row.count);
   }
 
-  async function claim(attemptId: string, kind = 'MOCK_PROVIDER_RESULT') {
+  async function claim(attemptId: string, kind: PaymentJob['kind'] = 'MOCK_PROVIDER_RESULT') {
     const claimId = randomUUID();
     const [row] = await db.query(
       `WITH updated AS (
@@ -69,7 +69,7 @@ integration('Payment flow against PostgreSQL', () => {
        ) SELECT id,attempt_id,kind,claim_id FROM updated`,
       [attemptId, kind, claimId],
     );
-    return row as { id: string; attempt_id: string; kind: string; claim_id: string };
+    return row as PaymentJob;
   }
 
   async function states(attemptId: string) {
@@ -652,6 +652,8 @@ integration('Payment flow against PostgreSQL', () => {
       process.env.PAYMENT_LINK_TTL_MS = '1800000';
       process.env.MOCK_PROVIDER_DELAY_MS = '8000';
       process.env.PAYMENT_TIMEOUT_MS = '45000';
+      // Recreate providers to simulate deployment with a new configuration.
+      payments = testPayments(db, provider);
       expect(a.attempt.due_at.getTime() - a.attempt.created_at.getTime()).toBe(5000);
       expect(a.attempt.timeout_at.getTime() - a.attempt.created_at.getTime()).toBe(30000);
       await payments.handle(await claim(a.attempt.id));
@@ -670,6 +672,7 @@ integration('Payment flow against PostgreSQL', () => {
         if (original[index] === undefined) delete process.env[name];
         else process.env[name] = original[index];
       });
+      payments = testPayments(db, provider);
     }
   });
 

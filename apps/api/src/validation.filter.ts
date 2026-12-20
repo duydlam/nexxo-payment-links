@@ -10,13 +10,15 @@ import { DataSource } from 'typeorm';
 
 import { AUDIT_EVENT } from './audit/audit.constants';
 import { audit } from './audit/audit.repository';
+import { chargeToken } from './payment/admission/payment-admission.middleware';
 import { auditRejectedCharge } from './payment/admission/rejection-audit';
 
 interface RequestInfo {
   method: string;
   path: string;
+  body?: unknown;
   user?: { sub: string };
-  params: { token?: string };
+  url: string;
 }
 
 // ValidationPipe rejects malformed commands before the domain can audit them.
@@ -28,12 +30,12 @@ export class InvoiceValidationFilter implements ExceptionFilter {
     const http = host.switchToHttp();
     const req = http.getRequest<RequestInfo>();
     const result = error.getResponse();
-    if (
-      req.method === 'POST' &&
+    const payloadRejected =
       typeof result === 'object' &&
       'message' in result &&
-      Array.isArray(result.message)
-    ) {
+      (Array.isArray(result.message) ||
+        (typeof result.message === 'string' && req.body === undefined));
+    if (req.method === 'POST' && payloadRejected) {
       // Express accepts case differences and a trailing slash on these routes.
       if (/^\/api\/invoices\/?$/i.test(req.path) && req.user) {
         try {
@@ -46,8 +48,9 @@ export class InvoiceValidationFilter implements ExceptionFilter {
           Logger.error('Could not record invalid invoice payload', 'InvoiceValidationFilter');
         }
       }
-      if (/^\/api\/public\/[^/]+\/charge\/?$/i.test(req.path)) {
-        await auditRejectedCharge(this.db, req.params.token, 'invalid_payload');
+      const token = chargeToken(req);
+      if (token) {
+        await auditRejectedCharge(this.db, token, 'invalid_payload');
       }
     }
     http.getResponse().status(400).json(result);

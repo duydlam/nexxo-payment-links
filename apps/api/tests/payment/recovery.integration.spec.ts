@@ -226,6 +226,75 @@ integration('Recovery and lease boundaries', () => {
     expect(await events(attemptId, 'OUTBOX_FAILED')).toHaveLength(1);
   });
 
+  it.each([false, true])(
+    'ignores expired recovery failure and release after takeover=%s',
+    async (takeover) => {
+      const { attemptId } = await create();
+      await service.receive(attemptId, 'recover-test', 'success', new Date(base + 1000));
+      await failBoth(attemptId, false);
+      clock.time = base + 130000;
+      const repo = new OutboxRepository(db);
+      const [job] = await repo.claimRecoveries();
+      expect(job).toBeDefined();
+      clock.time += 60000;
+      if (takeover) expect((await repo.claimRecoveries())[0].claim_id).not.toBe(job.claim_id);
+      const before = await state(attemptId);
+      await repo.failRecovery(job, 'stale failure');
+      await repo.releaseRecovery(job);
+      expect(await state(attemptId)).toEqual(before);
+      expect(await events(attemptId, 'OUTBOX_RECOVERY_FAILED')).toHaveLength(0);
+    },
+  );
+
+  it.each([0, 3])(
+    'rejects an expired claim after waiting for a lock at retry %i',
+    async (retries) => {
+      clock.time = base;
+      const { attemptId } = await create();
+      clock.time = base + 5000;
+      await db.query('UPDATE outbox SET retries=$1 WHERE attempt_id=$2', [retries, attemptId]);
+      const [job] = await scan.claim();
+      if (!job) throw new Error('Expected claimed job');
+      await db.query('UPDATE outbox SET locked_until=$2 WHERE id=$1', [
+        job.id,
+        new Date(base + 6000),
+      ]);
+      const holder = db.createQueryRunner();
+      await holder.connect();
+      await holder.startTransaction();
+      await holder.query('SELECT id FROM outbox WHERE id=$1 FOR UPDATE', [job.id]);
+      try {
+        const [{ pid }] = await holder.query('SELECT pg_backend_pid() AS pid');
+        const failing = scan.fail(job, 'expired during lock wait');
+        await expect
+          .poll(
+            async () =>
+              (
+                await db.query(
+                  `SELECT count(*)::int n FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))`,
+                  [pid],
+                )
+              )[0].n,
+          )
+          .toBeGreaterThan(0);
+        clock.time = base + 6001;
+        await holder.commitTransaction();
+        await failing;
+      } finally {
+        if (holder.isTransactionActive) await holder.rollbackTransaction();
+        await holder.release();
+      }
+      const [{ status, claim_id: claimId }] = await db.query(
+        'SELECT status,claim_id FROM outbox WHERE id=$1',
+        [job.id],
+      );
+      expect(status).toBe('PROCESSING');
+      expect(await events(attemptId, 'OUTBOX_FAILED')).toHaveLength(0);
+      expect(claimId).toBe(job.claim_id);
+      expect(await events(attemptId, 'OUTBOX_RETRY_SCHEDULED')).toHaveLength(0);
+    },
+  );
+
   it.each([
     ['api', false],
     ['sweep', false],

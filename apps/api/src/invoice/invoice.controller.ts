@@ -1,6 +1,8 @@
 // nexxo-fp: 4642d296
-import { Body, Controller, Get, Headers, Param, Post, UseGuards } from '@nestjs/common';
+import { Query, Res, Body, Controller, Get, Headers, Param, Post, UseGuards } from '@nestjs/common';
 
+import type { ServerResponse } from 'node:http';
+import { MerchantPage, sendPage } from '../persistence/merchant-page';
 import type { RequestIdentity } from '../auth/auth.types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -15,8 +17,12 @@ export class InvoiceController {
 
   @Get('invoices')
   @UseGuards(JwtAuthGuard)
-  list(@CurrentUser() user: RequestIdentity): Promise<Invoice[]> {
-    return this.invoices.list(user.sub);
+  async list(
+    @CurrentUser() user: RequestIdentity,
+    @Query() page: MerchantPage,
+    @Res({ passthrough: true }) response: ServerResponse,
+  ): Promise<Invoice[]> {
+    return sendPage(response, await this.invoices.list(user.sub, page.after));
   }
 
   @Get('invoices/:id')

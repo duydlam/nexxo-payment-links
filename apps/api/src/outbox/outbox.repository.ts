@@ -1,26 +1,43 @@
 // nexxo-fp: ff630799
-import { Injectable } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { Inject, Injectable } from '@nestjs/common';
+import { DataSource, type EntityManager } from 'typeorm';
 
-import { AUDIT_EVENT } from '../audit/audit.constants';
-import { audit } from '../audit/audit.repository';
-import { settings } from '../config/payment-settings';
-import { PaymentOutboxEntity } from '../payment/entities';
+import { recordClaims, recordFailure, recordRecoveryFailure } from './outbox-audit';
+import { paymentSettings, type PaymentSettings, settings } from '../config/payment-settings';
+import { PaymentOutboxEntity } from './outbox.entity';
 import type { PaymentJob } from '../payment/payment.types';
 
 import { CLAIM_BATCH_SIZE, SWEEP_BATCH_SIZE, OUTBOX_STATUS } from './outbox.constants';
 
-export type Claim = PaymentJob & { retries: number; status: string };
+import { failurePolicy } from './claim-policy';
+import { ownsJob, canRecover } from './job.repository';
+
+export type Claim = PaymentJob & { retries: number; status: typeof OUTBOX_STATUS.PROCESSING };
+export type ClaimRow =
+  | Claim
+  | (Omit<Claim, 'claim_id' | 'status'> & { claim_id: null; status: typeof OUTBOX_STATUS.FAILED });
 export type Recovery = Pick<PaymentJob, 'id' | 'attempt_id' | 'claim_id'>;
+
+const lockRecovery = async (tx: EntityManager, job: Recovery) => {
+  const row = await tx.getRepository(PaymentOutboxEntity).findOne({
+    select: { id: true },
+    where: { id: job.id, attempt_id: job.attempt_id, claim_id: job.claim_id },
+    lock: { mode: 'pessimistic_write' },
+  });
+  return !!row && canRecover(tx, job.id, job.claim_id);
+};
 
 // Keep claim selection, lease checks and retry updates atomic in PostgreSQL.
 @Injectable()
 export class OutboxRepository {
-  constructor(private readonly db: DataSource) {}
+  constructor(
+    private readonly db: DataSource,
+    @Inject(paymentSettings.KEY) private readonly paymentConfig: PaymentSettings = settings(),
+  ) {}
   readonly claim = async (): Promise<Claim[]> => {
-    const { leaseMs, retries, recoveryMs } = settings();
+    const { leaseMs, retries, recoveryMs } = this.paymentConfig;
     return this.db.transaction(async (tx) => {
-      const rows: Claim[] = await tx.query(
+      const rows: ClaimRow[] = await tx.query(
         `WITH candidates AS (
    SELECT id FROM outbox
    WHERE (status IN ('PENDING','RETRY') AND due_at<=now())
@@ -39,65 +56,42 @@ export class OutboxRepository {
  ) SELECT id,attempt_id,kind,claim_id,retries,status FROM taken`,
         [retries, leaseMs, recoveryMs],
       );
-      // Serialize audit inserts on this transaction connection.
-      for (const row of rows) {
-        if (row.status !== OUTBOX_STATUS.FAILED && !row.retries) continue;
-        await audit(
-          tx,
-          row.status === OUTBOX_STATUS.FAILED
-            ? AUDIT_EVENT.OUTBOX_FAILED
-            : AUDIT_EVENT.OUTBOX_PROCESSING,
-          {
-            attemptId: row.attempt_id,
-            details: { actor: 'system', kind: row.kind, retries: row.retries },
-          },
-        );
-      }
-      return rows.filter((row) => row.status === OUTBOX_STATUS.PROCESSING);
+      await recordClaims(tx, rows);
+      return rows.filter((row): row is Claim => row.status === OUTBOX_STATUS.PROCESSING);
     });
   };
 
   readonly fail = async (job: Claim, reason: string) => {
-    const cfg = settings();
-    const exhausted = job.retries >= cfg.retries;
-    const delay = exhausted ? cfg.recoveryMs : cfg.backoffMs * cfg.backoffFactor ** job.retries;
+    const { status, delayMs } = failurePolicy(job.retries, this.paymentConfig);
+    const exhausted = status === OUTBOX_STATUS.FAILED;
+    const next = () => "clock_timestamp()+:delayMs * interval '1 millisecond'";
     await this.db.transaction(async (tx) => {
-      const rows = await tx.query(
-        `WITH locked AS MATERIALIZED (
- SELECT id FROM outbox WHERE id=$1 FOR UPDATE
- ), changed AS (
- UPDATE outbox SET status=$3,last_error=$4,claim_id=NULL,locked_until=NULL,
- due_at=CASE WHEN $3='RETRY' THEN clock_timestamp()+$5 * interval '1 millisecond' ELSE due_at END,
- failed_at=CASE WHEN $3='FAILED' THEN clock_timestamp() END,
- recover_at=CASE WHEN $3='FAILED' THEN clock_timestamp()+$5 * interval '1 millisecond' END
- FROM locked WHERE outbox.id=locked.id AND claim_id=$2 AND status='PROCESSING'
- AND locked_until>clock_timestamp() RETURNING outbox.id)
- SELECT id FROM changed`,
-        [
-          job.id,
-          job.claim_id,
-          exhausted ? OUTBOX_STATUS.FAILED : OUTBOX_STATUS.RETRY,
-          reason,
-          delay,
-        ],
-      );
-      if (rows.length)
-        await audit(
-          tx,
-          exhausted ? AUDIT_EVENT.OUTBOX_FAILED : AUDIT_EVENT.OUTBOX_RETRY_SCHEDULED,
-          {
-            attemptId: job.attempt_id,
-            reason,
-            details: { actor: 'system', kind: job.kind, retries: job.retries },
-          },
-        );
+      if (!(await ownsJob(tx, job))) return;
+      const result = await tx
+        .getRepository(PaymentOutboxEntity)
+        .createQueryBuilder()
+        .update()
+        .set({
+          status,
+          last_error: reason,
+          claim_id: null,
+          locked_until: null,
+          due_at: exhausted ? undefined : next,
+          failed_at: exhausted ? () => 'clock_timestamp()' : null,
+          recover_at: exhausted ? next : null,
+        })
+        .where({ id: job.id, claim_id: job.claim_id, status: OUTBOX_STATUS.PROCESSING })
+        .andWhere('locked_until > clock_timestamp()')
+        .setParameter('delayMs', delayMs)
+        .execute();
+      if (result.affected) await recordFailure(tx, job, reason, exhausted);
     });
   };
 
   // Charge recovery has its own budget. A pending attempt with a timely
   // receipt needs both failures, a terminal attempt needs only the provider.
   readonly claimRecoveries = async (): Promise<Recovery[]> => {
-    const { recoveries, recoveryMs } = settings();
+    const { recoveries, recoveryMs } = this.paymentConfig;
     return this.db.query(
       `WITH candidates AS (
  SELECT m.id FROM outbox m JOIN attempts a ON a.id=m.attempt_id
@@ -113,7 +107,7 @@ export class OutboxRepository {
  )
  AND EXISTS(SELECT 1 FROM receipts r WHERE r.attempt_id=a.id AND r.processed_at IS NULL
    AND (a.status<>'pending' OR r.received_at<a.timeout_at))
- ORDER BY m.failed_at LIMIT ${CLAIM_BATCH_SIZE} FOR UPDATE OF m SKIP LOCKED
+ ORDER BY coalesce(m.recover_at,m.failed_at,m.due_at),m.id LIMIT ${CLAIM_BATCH_SIZE} FOR UPDATE OF m SKIP LOCKED
  ), claimed AS (
  UPDATE outbox o SET recoveries=recoveries+CASE WHEN o.status='FAILED' THEN 1 ELSE 0 END,
    recover_at=clock_timestamp()+$2 * interval '1 millisecond',claim_id=gen_random_uuid()
@@ -123,50 +117,64 @@ export class OutboxRepository {
     );
   };
 
-  readonly failRecovery = async (
-    { id, attempt_id: attemptId, claim_id: claimId }: Recovery,
-    reason: string,
-  ) => {
-    const { recoveryMs } = settings();
-    // A fresh delivery is not a recovery. Only enter the bounded retry
-    // schedule if its first settlement fails and the receipt is still pending.
+  readonly failRecovery = async (job: Recovery, reason: string) => {
+    const { recoveryMs } = this.paymentConfig;
     await this.db.transaction(async (tx) => {
-      const rows = await tx.query(
-        `WITH changed AS (
-             UPDATE outbox SET status='FAILED',
-               failed_at=CASE WHEN status='FAILED' THEN failed_at ELSE clock_timestamp() END,
-               recoveries=CASE WHEN status='FAILED' THEN recoveries ELSE 0 END,
-               last_error=$3,claim_id=NULL,locked_until=NULL,
-               recover_at=clock_timestamp()+$4 * interval '1 millisecond'
-             WHERE id=$1 AND claim_id=$2 AND status IN ('FAILED','DONE','RECOVERED')
-               AND EXISTS (SELECT 1 FROM receipts WHERE attempt_id=$5 AND processed_at IS NULL)
-             RETURNING id
-            ) SELECT id FROM changed`,
-        [id, claimId, reason, recoveryMs, attemptId],
-      );
-      if (rows.length)
-        await audit(tx, AUDIT_EVENT.OUTBOX_RECOVERY_FAILED, {
-          attemptId,
-          reason,
-          details: { actor: 'system', outboxId: id },
-        });
+      if (!(await lockRecovery(tx, job))) return;
+      const result = await tx
+        .getRepository(PaymentOutboxEntity)
+        .createQueryBuilder()
+        .update()
+        .set({
+          status: OUTBOX_STATUS.FAILED,
+          failed_at: () => "CASE WHEN status='FAILED' THEN failed_at ELSE clock_timestamp() END",
+          recoveries: () => "CASE WHEN status='FAILED' THEN recoveries ELSE 0 END",
+          last_error: reason,
+          claim_id: null,
+          locked_until: null,
+          recover_at: () => "clock_timestamp()+:recoveryMs * interval '1 millisecond'",
+        })
+        .where({ id: job.id, claim_id: job.claim_id })
+        .andWhere('recover_at > clock_timestamp()')
+        .andWhere(
+          'EXISTS (SELECT 1 FROM receipts WHERE attempt_id=:attemptId AND processed_at IS NULL)',
+        )
+        .setParameters({ recoveryMs, attemptId: job.attempt_id })
+        .execute();
+      if (result.affected) await recordRecoveryFailure(tx, job, reason);
     });
   };
 
-  readonly releaseRecovery = async ({ id, claim_id: claimId }: Recovery) => {
-    await this.db
-      .getRepository(PaymentOutboxEntity)
-      .update({ id, claim_id: claimId }, { claim_id: null });
+  readonly releaseRecovery = async (job: Recovery) => {
+    await this.db.transaction(async (tx) => {
+      if (!(await lockRecovery(tx, job))) return;
+      await tx
+        .getRepository(PaymentOutboxEntity)
+        .update({ id: job.id, claim_id: job.claim_id }, { claim_id: null });
+    });
   };
 
   readonly staleInvoices = (): Promise<{ id: string }[]> => {
-    return this.db.query(`SELECT id FROM invoices
- WHERE status='unpaid' AND expires_at<=now()
- UNION ALL SELECT a.invoice_id AS id FROM attempts a WHERE a.status='pending' AND a.timeout_at<=now()
- AND NOT EXISTS (SELECT 1 FROM outbox m JOIN outbox t ON t.attempt_id=m.attempt_id
- WHERE m.attempt_id=a.id AND m.kind='MOCK_PROVIDER_RESULT' AND t.kind='PAYMENT_TIMEOUT'
- AND m.status='FAILED' AND t.status='FAILED' AND EXISTS (
- SELECT 1 FROM receipts r WHERE r.attempt_id=a.id AND r.processed_at IS NULL AND r.received_at<a.timeout_at))
- LIMIT ${SWEEP_BATCH_SIZE}`);
+    // Prioritize the oldest deadlines. An exhausted pair awaiting manual
+    // intervention must not occupy a slot on every subsequent scan.
+    return this.db.query(
+      `SELECT id FROM (
+         SELECT id, expires_at AS due FROM invoices
+         WHERE status='unpaid' AND expires_at<=now()
+         UNION ALL
+         SELECT a.invoice_id AS id, a.timeout_at AS due FROM attempts a
+         WHERE a.status='pending' AND a.timeout_at<=now()
+           AND NOT EXISTS (
+             SELECT 1 FROM outbox m JOIN outbox t ON t.attempt_id=m.attempt_id
+             WHERE m.attempt_id=a.id AND m.kind='MOCK_PROVIDER_RESULT' AND t.kind='PAYMENT_TIMEOUT'
+               AND m.status='FAILED' AND t.status='FAILED'
+               AND (greatest(m.recoveries,t.recoveries)>=$1 OR EXISTS (
+                 SELECT 1 FROM receipts r WHERE r.attempt_id=a.id
+                   AND r.processed_at IS NULL AND r.received_at<a.timeout_at
+               ))
+           )
+       ) AS stale ORDER BY due,id LIMIT ${SWEEP_BATCH_SIZE}`,
+      [this.paymentConfig.recoveries],
+    );
   };
 }

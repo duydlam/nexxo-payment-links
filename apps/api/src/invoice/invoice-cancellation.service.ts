@@ -5,16 +5,17 @@ import { DataSource, type EntityManager } from 'typeorm';
 
 import { AUDIT_EVENT } from '../audit/audit.constants';
 import { audit } from '../audit/audit.repository';
-import { registrationWait } from '../payment/admission/payment-admission-pool';
+
 import { PaymentService } from '../payment/payment.service';
 import { databaseTime } from '../persistence/database-time';
 import { lock } from '../persistence/transaction-lock';
 
 import { INVOICE_STATUS, INVOICE_ERROR } from './invoice.constants';
-import { InvoiceRepository } from './invoice.repository';
-import type { InvoiceRow } from './invoice.types';
+import { expireInvoice, expiryDecision } from './invoice-expiry';
+import { InvoiceRepository, setInvoiceStatus } from './invoice.repository';
+import type { Invoice } from './invoice.types';
 
-type Cancellation = { row: InvoiceRow } | { error: string };
+type Cancellation = { row: Invoice } | { error: string };
 type PendingCancellation = Cancellation | { wait: number };
 
 @Injectable()
@@ -25,7 +26,7 @@ export class InvoiceCancellationService {
     private readonly invoices: InvoiceRepository,
   ) {}
 
-  async cancel(merchantId: string, id: string): Promise<InvoiceRow> {
+  async cancel(merchantId: string, id: string): Promise<Invoice> {
     await this.checkOwner(merchantId, id);
     await this.payments.refresh(id);
     const first = await this.decide(merchantId, id, false);
@@ -35,7 +36,7 @@ export class InvoiceCancellationService {
     return this.result(await this.decide(merchantId, id, true));
   }
 
-  private result(decision: Cancellation): InvoiceRow {
+  private result(decision: Cancellation): Invoice {
     if ('error' in decision) throw new ConflictException(decision.error);
     return decision.row;
   }
@@ -73,14 +74,22 @@ export class InvoiceCancellationService {
         return this.reject(tx, merchantId, row, reason);
       }
       const now = await databaseTime(tx);
-      const expired = now >= row.expires_at;
-      const wait = registrationWait(row.expires_at, now);
-      if (expired && !waited && wait > 0) return { wait };
-      return this.transition(tx, merchantId, row, expired);
+      const decision = expiryDecision(row.expiresAt, now, waited);
+      if (decision.wait) return { wait: decision.wait };
+      if (decision.expired) {
+        await expireInvoice(tx, merchantId, row, 'system');
+        return this.reject(
+          tx,
+          merchantId,
+          { ...row, status: INVOICE_STATUS.EXPIRED },
+          INVOICE_ERROR.EXPIRED,
+        );
+      }
+      return this.transition(tx, merchantId, row);
     });
   }
 
-  private unchanged(merchantId: string, row: InvoiceRow) {
+  private unchanged(merchantId: string, row: Invoice) {
     return {
       merchantId,
       invoiceId: row.id,
@@ -97,7 +106,7 @@ export class InvoiceCancellationService {
   private async reject(
     tx: EntityManager,
     merchantId: string,
-    row: InvoiceRow,
+    row: Invoice,
     reason: string,
   ): Promise<Cancellation> {
     await audit(tx, AUDIT_EVENT.INVOICE_CANCEL_REJECTED, {
@@ -110,25 +119,24 @@ export class InvoiceCancellationService {
   private async transition(
     tx: EntityManager,
     merchantId: string,
-    row: InvoiceRow,
-    expired: boolean,
+    row: Invoice,
   ): Promise<Cancellation> {
-    const status = expired ? INVOICE_STATUS.EXPIRED : INVOICE_STATUS.CANCELLED;
-    await this.invoices.updateStatus(tx, row.id, status);
+    const status = INVOICE_STATUS.CANCELLED;
+    await setInvoiceStatus(tx, row.id, status);
     const changed = { ...row, status };
-    await audit(tx, expired ? AUDIT_EVENT.INVOICE_EXPIRED : AUDIT_EVENT.INVOICE_CANCELLED, {
+    await audit(tx, AUDIT_EVENT.INVOICE_CANCELLED, {
       merchantId,
       invoiceId: row.id,
-      reason: expired ? 'link_expired' : undefined,
+
       details: {
-        actor: expired ? 'system' : 'merchant',
+        actor: 'merchant',
         before: row.status,
         after: status,
         amount: row.amount,
         currency: row.currency,
       },
     });
-    if (expired) return this.reject(tx, merchantId, changed, INVOICE_ERROR.EXPIRED);
+
     return { row: changed };
   }
 }

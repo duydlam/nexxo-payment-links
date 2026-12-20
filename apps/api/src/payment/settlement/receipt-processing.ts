@@ -8,7 +8,8 @@ import { RECEIPT_REASON } from '../payment.constants';
 import type { SettlementInvoice } from '../payment.repository';
 import type { AttemptStatus } from '../payment.types';
 import { classifyReceipts, type ReceiptRow } from './receipt-classification.util';
-import { noteReconciliation, markProcessed } from './settlement.repository';
+import { noteReconciliation } from '../../reconciliation/reconciliation.repository';
+import { markProcessed } from './settlement.repository';
 
 export async function processReceipts(
   tx: EntityManager,

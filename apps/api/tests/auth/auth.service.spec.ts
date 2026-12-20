@@ -46,6 +46,7 @@ integration('merchant authentication and independent sessions', () => {
   let db: DataSource;
   let redis: RedisService;
   let auth: AuthService;
+  let merchants: MerchantRepository;
   let guard: JwtAuthGuard;
   const config = new ConfigService({
     REDIS_HOST: '127.0.0.1',
@@ -71,13 +72,8 @@ integration('merchant authentication and independent sessions', () => {
     db = await testDb();
     redis = new RedisService(config);
     await redis.onModuleInit();
-    auth = new AuthService(
-      db,
-      jwt,
-      redis,
-      config,
-      new MerchantRepository(db.getRepository(MerchantEntity)),
-    );
+    merchants = new MerchantRepository(db.getRepository(MerchantEntity));
+    auth = new AuthService(jwt, redis, config, merchants);
     guard = new JwtAuthGuard(jwt, redis);
   });
 
@@ -126,13 +122,7 @@ integration('merchant authentication and independent sessions', () => {
       },
       deleteSession: async () => undefined,
     } as unknown as RedisService;
-    const isolated = new AuthService(
-      db,
-      jwt,
-      failingRedis,
-      config,
-      new MerchantRepository(db.getRepository(MerchantEntity)),
-    );
+    const isolated = new AuthService(jwt, failingRedis, config, merchants);
     await expect(
       isolated.register({
         ...input,
@@ -158,6 +148,29 @@ integration('merchant authentication and independent sessions', () => {
     ]);
     expect(count).toBe('0');
     sign.mockRestore();
+  });
+
+  it('removes an allowlisted session when registration commit fails', async () => {
+    const insert = vi
+      .spyOn(merchants, 'createIfAbsent')
+      .mockRejectedValueOnce(new Error('commit failed'));
+    let sessionId: string | undefined;
+    const originalSetSession = redis.setSession.bind(redis);
+    const setSession = vi.spyOn(redis, 'setSession').mockImplementation(async (...args) => {
+      sessionId = args[0];
+      await originalSetSession(...args);
+    });
+    await expect(auth.register({ ...input, email: 'commit-failure@example.test' })).rejects.toThrow(
+      'commit failed',
+    );
+    if (!sessionId) throw new Error('Missing test session');
+    await expect(redis.getSession(sessionId)).resolves.toBeNull();
+    const [{ count }] = await db.query('SELECT count(*) FROM merchants WHERE email=$1', [
+      'commit-failure@example.test',
+    ]);
+    expect(count).toBe('0');
+    setSession.mockRestore();
+    insert.mockRestore();
   });
 
   it('rejects expired JWTs without extending the session', async () => {

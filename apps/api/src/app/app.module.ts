@@ -19,6 +19,8 @@ import { ReconciliationModule } from '../reconciliation/reconciliation.module';
 import { HealthModule } from '../health/health.module';
 import { AppController } from './app.controller';
 import { RedisModule } from '../redis/redis.module';
+import { paymentSettings } from '../config/payment-settings';
+import { validateConfiguration } from '../config/validate-configuration';
 
 // Sample time after the handler finishes, including any wait for a row lock.
 // A cached response would provide a stale clock and invoice status together.
@@ -40,7 +42,12 @@ const responseClock: NestInterceptor = {
     { provide: APP_INTERCEPTOR, useValue: responseClock },
   ],
   imports: [
-    ConfigModule.forRoot({ isGlobal: true, envFilePath: ['apps/api/.env', '.env'] }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+      load: [paymentSettings],
+      envFilePath: ['apps/api/.env', '.env'],
+      validate: validateConfiguration,
+    }),
     RedisModule,
     HealthModule,
     InvoiceModule,

@@ -4,7 +4,6 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { hash, verify } from '@node-rs/argon2';
 import { randomUUID } from 'node:crypto';
-import { DataSource } from 'typeorm';
 
 import { MerchantRepository } from '../merchant/repositories/merchant.repository';
 import { RedisService } from '../redis/redis.service';
@@ -41,7 +40,6 @@ function merchantIdentity({ id, email, displayName }: MerchantIdentity): Merchan
 @Injectable()
 export class AuthService {
   constructor(
-    private readonly db: DataSource,
     private readonly jwt: JwtService,
     private readonly redis: RedisService,
     private readonly config: ConfigService,
@@ -52,29 +50,18 @@ export class AuthService {
     const email = normalizeEmail(input.email);
     const displayName = input.displayName.trim();
     const passwordHash = await hashPassword(input.password);
-    let issuedSessionId: string | undefined;
+    // Prepare an unpublished session before the atomic insert. Redis latency
+    // cannot hold a database lock, and a failed session never creates a merchant.
+    const merchant = { id: randomUUID(), email, displayName };
+    const sessionId = randomUUID();
     try {
-      return await this.db.transaction(async (tx) => {
-        const merchant = await this.merchantRepository.createIfAbsent(
-          email,
-          displayName,
-          passwordHash,
-          tx,
-        );
-        if (!merchant) throw new ConflictException(AUTH_MESSAGES.emailAlreadyUsed);
-        issuedSessionId = randomUUID();
-        return this.issueSession(merchant, issuedSessionId);
-      });
+      const result = await this.issueSession(merchant, sessionId);
+      const inserted = await this.merchantRepository.createIfAbsent(merchant, passwordHash);
+      if (!inserted) throw new ConflictException(AUTH_MESSAGES.emailAlreadyUsed);
+      return result;
     } catch (error) {
-      // Redis is outside PostgreSQL's transaction, so compensate if the DB
-      // cannot commit after the allowlist entry was written.
-      if (issuedSessionId) {
-        try {
-          await this.redis.deleteSession(issuedSessionId);
-        } catch {
-          // Preserve the original registration failure.
-        }
-      }
+      // A lost Redis acknowledgement may still have created a TTL-bound entry.
+      await this.redis.deleteSession(sessionId).catch(() => undefined);
       throw error;
     }
   }

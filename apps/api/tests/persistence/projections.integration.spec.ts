@@ -5,12 +5,9 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { InvoiceRepository } from '../../src/invoice/invoice.repository';
 import { MerchantEntity } from '../../src/merchant/entities/merchant.entity';
 import { MerchantRepository } from '../../src/merchant/repositories/merchant.repository';
+import { lockJobs } from '../../src/outbox/job.repository';
 import { lockedInvoice } from '../../src/payment/payment.repository';
-import {
-  lockAttempt,
-  lockJobs,
-  orderedReceipts,
-} from '../../src/payment/settlement/settlement.repository';
+import { lockAttempt, orderedReceipts } from '../../src/payment/settlement/settlement.repository';
 import { integration, testDb } from '../testing';
 
 const fields = (value: object | null | undefined) => Object.keys(value ?? {}).sort();

@@ -1,4 +1,5 @@
 // nexxo-fp: da4e5684
+import { paymentSettings, settings } from '../../src/config/payment-settings';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -31,6 +32,7 @@ async function setup() {
   const run = vi.fn().mockResolvedValue(undefined);
   const app = await Test.createTestingModule({
     providers: [
+      { provide: paymentSettings.KEY, useFactory: () => settings() },
       PaymentScheduler,
       { provide: PaymentScan, useValue: { run } },
       {

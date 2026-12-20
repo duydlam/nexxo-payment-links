@@ -1,6 +1,7 @@
 // nexxo-fp: e123f73e
 import { randomBytes, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
+import { settings } from '../../src/config/payment-settings';
 import { ConfigService } from '@nestjs/config';
 import { RedisService } from '../../src/redis/redis.service';
 import { redisDatabase } from '../../src/redis/redis-options';
@@ -348,14 +349,14 @@ it('defaults both clients to DB 1 only in production and validates overrides', (
   try {
     vi.stubEnv('REDIS_DB', undefined);
     vi.stubEnv('NODE_ENV', 'development');
-    expect(redisDatabase()).toBe(0);
+    expect(redisDatabase(new ConfigService())).toBe(0);
     vi.stubEnv('NODE_ENV', 'production');
-    expect(redisDatabase()).toBe(1);
+    expect(redisDatabase(new ConfigService())).toBe(1);
     vi.stubEnv('REDIS_DB', '0');
-    expect(redisDatabase()).toBe(0);
+    expect(redisDatabase(new ConfigService())).toBe(0);
     for (const value of ['', '-1', '1.1', 'abc', '9007199254740992']) {
       vi.stubEnv('REDIS_DB', value);
-      expect(() => redisDatabase()).toThrow('REDIS_DB');
+      expect(() => redisDatabase(new ConfigService())).toThrow('REDIS_DB');
     }
   } finally {
     vi.unstubAllEnvs();
@@ -378,8 +379,8 @@ integration('BullMQ replicas', () => {
       starts.add(name);
       await gate;
     };
-    const a = await startScheduler(run('a'), namespace);
-    const b = await startScheduler(run('b'), namespace);
+    const a = await startScheduler(run('a'), namespace, new ConfigService(), settings().intervalMs);
+    const b = await startScheduler(run('b'), namespace, new ConfigService(), settings().intervalMs);
     const sessions = new RedisService(new ConfigService({ REDIS_KEY_PREFIX: namespace }));
     const control = new Redis({ host: '127.0.0.1', port: 16389 });
     const sid = randomUUID();

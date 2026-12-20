@@ -1,11 +1,12 @@
 // nexxo-fp: 9c7fa4ac
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import { AUDIT_EVENT } from '../audit/audit.constants';
 import { audit } from '../audit/audit.repository';
-import { settings } from '../config/payment-settings';
+import { paymentSettings, type PaymentSettings, settings } from '../config/payment-settings';
 import { PaymentService } from '../payment/payment.service';
+import { MERCHANT_PAGE_SIZE, type Page } from '../persistence/merchant-page';
 import { runInBatches } from '../persistence/batch.util';
 import { requestKey, saveKey } from '../persistence/request-key.repository';
 
@@ -13,7 +14,7 @@ import type { CreateInvoiceDto } from './dto/create-invoice.dto';
 import { InvoiceCancellationService } from './invoice-cancellation.service';
 import { normalizeInvoiceAmount } from './invoice-creation.util';
 import { INVOICE_REFRESH_CONCURRENCY, INVOICE_ERROR, INVOICE_STATUS } from './invoice.constants';
-import { invoiceView } from './invoice.mapper';
+
 import { InvoiceRepository } from './invoice.repository';
 import type { Invoice } from './invoice.types';
 import { createPublicToken, isPublicToken, publicLinkNotFound } from './public-token.util';
@@ -25,19 +26,23 @@ export class InvoiceService {
     private readonly payments: PaymentService,
     private readonly invoices: InvoiceRepository,
     private readonly cancellation: InvoiceCancellationService,
+    @Inject(paymentSettings.KEY) private readonly paymentConfig: PaymentSettings = settings(),
   ) {}
 
-  async list(merchantId: string): Promise<Invoice[]> {
-    const stale = await this.invoices.dueForRefresh(this.db.manager, merchantId);
+  async list(merchantId: string, after?: string): Promise<Page<Invoice>> {
+    const page = await this.invoices.pageIds(this.db.manager, merchantId, after);
+    if (!page.length) return { items: [] };
+    const ids = page.slice(0, MERCHANT_PAGE_SIZE).map((row) => row.id);
+    const nextCursor = page.length > ids.length ? ids[ids.length - 1] : undefined;
+    const stale = await this.invoices.dueForRefresh(this.db.manager, merchantId, ids);
     await runInBatches(stale, INVOICE_REFRESH_CONCURRENCY, (row) => this.payments.refresh(row.id));
-    const current = await this.invoices.listOwned(this.db.manager, merchantId);
-    return current.map(invoiceView);
+    return { items: await this.invoices.listOwned(this.db.manager, merchantId, ids), nextCursor };
   }
 
   async get(merchantId: string, id: string): Promise<Invoice> {
     await this.invoices.assertOwned(this.db.manager, merchantId, id);
     await this.payments.refresh(id);
-    return invoiceView(await this.invoices.owned(this.db.manager, merchantId, id));
+    return this.invoices.owned(this.db.manager, merchantId, id);
   }
 
   private async rejectCreate(merchantId: string, reason: string): Promise<never> {
@@ -109,7 +114,7 @@ export class InvoiceService {
       amount,
       currency: payload.currency,
       status,
-      ttlMs: settings().linkTtlMs,
+      ttlMs: this.paymentConfig.linkTtlMs,
     });
     await saveKey(tx, hash, { resultId: row.id });
     await audit(tx, AUDIT_EVENT.INVOICE_CREATED, {
@@ -127,7 +132,7 @@ export class InvoiceService {
   }
 
   async cancel(merchantId: string, id: string): Promise<Invoice> {
-    return invoiceView(await this.cancellation.cancel(merchantId, id));
+    return this.cancellation.cancel(merchantId, id);
   }
 
   async publicInvoice(token: string) {

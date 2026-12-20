@@ -74,7 +74,7 @@ export function testPayments(
 ) {
   const settlement = new PaymentSettlementService(db);
   return new PaymentService(
-    new PaymentAdmissionService(db, pool),
+    new PaymentAdmissionService(pool ?? db),
     new PaymentRepository(db),
     settlement,
     new PaymentJobStrategyFactory(

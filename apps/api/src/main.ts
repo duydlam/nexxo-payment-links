@@ -12,9 +12,10 @@ import { AppModule } from './app/app.module';
 
 import { PaymentAdmissionPool } from './payment/admission/payment-admission-pool';
 import { paymentAdmissionMiddleware } from './payment/admission/payment-admission.middleware';
+import { NEXT_CURSOR_HEADER } from './persistence/merchant-page';
 import { migrate } from './schema';
 import { PaymentScheduler } from './outbox/payment-scheduler.service';
-import { settings } from './config/payment-settings';
+
 import { seed } from './scripts/seed-local';
 
 async function bootstrap(): Promise<void> {
@@ -23,7 +24,7 @@ async function bootstrap(): Promise<void> {
   const app = http ?? (await NestFactory.createApplicationContext(AppModule));
   const db = app.get(DataSource);
   const config = app.get(ConfigService);
-  settings();
+
   if (mode === 'seed' || mode === 'clean') {
     await runLocalSeed(app, mode === 'clean');
     return;
@@ -68,7 +69,7 @@ async function startApi(
   http.setGlobalPrefix('api');
   http.enableCors({
     origin: config.get<string>('FRONTEND_ORIGIN') ?? 'http://localhost:4200',
-    exposedHeaders: ['X-Server-Time'],
+    exposedHeaders: ['X-Server-Time', NEXT_CURSOR_HEADER],
   });
   http.use(paymentAdmissionMiddleware(admission, db));
 

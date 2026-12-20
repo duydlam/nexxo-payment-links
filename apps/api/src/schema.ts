@@ -90,6 +90,9 @@ export class PaymentLinks1800000000000 implements MigrationInterface {
   }
 }
 
+// Append immutable versions. Existing installations keep their migration ledger.
+const migrations = [{ version: 1800000000000, migration: new PaymentLinks1800000000000() }];
+
 // Independent API and worker processes may start concurrently. The advisory
 // lock and migration run on the same physical connection, including on failure.
 export async function migrate(db: DataSource) {
@@ -101,14 +104,14 @@ export async function migrate(db: DataSource) {
     await runner.query(
       'CREATE TABLE IF NOT EXISTS payment_migrations (version bigint PRIMARY KEY, applied_at timestamptz DEFAULT now())',
     );
-    const migration = new PaymentLinks1800000000000();
-    const applied = await runner.query(
-      'SELECT version FROM payment_migrations WHERE version=$1',
-      [1800000000000],
-    );
-    if (!applied.length) {
+    for (const { version, migration } of migrations) {
+      const applied = await runner.query(
+        'SELECT version FROM payment_migrations WHERE version=$1',
+        [version],
+      );
+      if (applied.length) continue;
       await migration.up(runner);
-      await runner.query('INSERT INTO payment_migrations(version) VALUES ($1)', [1800000000000]);
+      await runner.query('INSERT INTO payment_migrations(version) VALUES ($1)', [version]);
     }
     await runner.commitTransaction();
   } catch (error) {

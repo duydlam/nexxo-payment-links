@@ -149,6 +149,24 @@ describe('checkout conflict and terminal recovery', () => {
 });
 
 describe('merchant invoice actions and reconciliation', () => {
+  it('follows the server cursor before showing merchant totals and filters', async () => {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(account));
+    const get = vi.mocked(merchantApi.get).mockImplementation(async (url, config) => {
+      if (url !== '/invoices')
+        return ok({ merchant: account.merchant, sessionId: account.sessionId });
+      if (config?.params && 'after' in Object(config.params))
+        return ok([{ ...invoice, id: 'second', description: 'Second page' }]);
+      return { data: [invoice], headers: { 'x-next-cursor': 'next' } } as never;
+    });
+    render(<App />);
+    await screen.findByText('Second page');
+    expect(screen.getByText(invoice.description)).toBeTruthy();
+    expect(get).toHaveBeenCalledWith(
+      '/invoices',
+      expect.objectContaining({ params: { after: 'next' } }),
+    );
+  });
+
   it('loads, filters and cancels eligible invoices, then refreshes the list', async () => {
     localStorage.setItem(SESSION_KEY, JSON.stringify(account));
     const get = vi

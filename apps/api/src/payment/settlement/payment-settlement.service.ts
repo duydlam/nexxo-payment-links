@@ -1,19 +1,18 @@
 // nexxo-fp: c1142c42
-import { Injectable } from '@nestjs/common';
+import * as jobs from '../../outbox/job.repository';
+import { Inject, Injectable } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DataSource, EntityManager } from 'typeorm';
 
-import { AUDIT_EVENT } from '../../audit/audit.constants';
-import { audit } from '../../audit/audit.repository';
-import { settings } from '../../config/payment-settings';
+import { paymentSettings, type PaymentSettings, settings } from '../../config/payment-settings';
 import { INVOICE_STATUS } from '../../invoice/invoice.constants';
 import { OUTBOX_KIND, OUTBOX_STATUS } from '../../outbox/outbox.constants';
 import { databaseTime } from '../../persistence/database-time';
 import { lock } from '../../persistence/transaction-lock';
 
-import { registrationWait } from '../admission/payment-admission-pool';
+import { expiryDecision, expireInvoice } from '../../invoice/invoice-expiry';
 import { ATTEMPT_STATUS } from '../payment.constants';
-import { setInvoiceStatus, lockedInvoice, type SettlementInvoice } from '../payment.repository';
+import { lockedInvoice, type SettlementInvoice } from '../payment.repository';
 import type { PaymentJob, PaymentOutcome } from '../payment.types';
 import { processReceipts } from './receipt-processing';
 import { decideSettlement } from './settlement-decision.util';
@@ -24,7 +23,10 @@ import type { LockedPayment, RefreshSource, SettlementActor } from './settlement
 
 @Injectable()
 export class PaymentSettlementService {
-  constructor(private readonly db: DataSource) {}
+  constructor(
+    private readonly db: DataSource,
+    @Inject(paymentSettings.KEY) private readonly paymentConfig: PaymentSettings = settings(),
+  ) {}
 
   /** Refreshes an authorized invoice without calling the provider. */
   async refresh(invoiceId: string, source: 'api' | 'sweep' = 'api'): Promise<void> {
@@ -47,34 +49,13 @@ export class PaymentSettlementService {
       }
       if (invoice.status !== INVOICE_STATUS.UNPAID) return 0;
       const now = await databaseTime(tx);
-      if (now < invoice.expires_at) return 0;
-      const remaining = registrationWait(invoice.expires_at, now);
-      if (!waited && remaining > 0) return remaining;
-      await this.expire(tx, invoice, source);
+      const decision = expiryDecision(invoice.expires_at, now, waited);
+      if (decision.wait || !decision.expired) return decision.wait;
+      await expireInvoice(tx, invoice.merchant_id, invoice, source);
       return 0;
     });
   }
 
-  private async expire(
-    tx: EntityManager,
-    invoice: SettlementInvoice,
-    source: RefreshSource,
-  ): Promise<void> {
-    const invoiceId = invoice.id;
-    await setInvoiceStatus(tx, invoiceId, INVOICE_STATUS.EXPIRED);
-    await audit(tx, AUDIT_EVENT.INVOICE_EXPIRED, {
-      invoiceId,
-      merchantId: invoice.merchant_id,
-      reason: 'link_expired',
-      details: {
-        actor: source,
-        before: INVOICE_STATUS.UNPAID,
-        after: INVOICE_STATUS.EXPIRED,
-        amount: invoice.amount,
-        currency: invoice.currency,
-      },
-    });
-  }
   /** Stores one actual provider delivery, including repetitions. Used by provider adapters and tests. */
   async receive(
     attemptId: string,
@@ -85,7 +66,7 @@ export class PaymentSettlementService {
     await this.db.transaction(async (tx) => {
       await lock(tx, `receipt:${attemptId}`);
       await settlement.insertReceipt(tx, attemptId, transactionId, outcome, receivedAt);
-      await settlement.clearRecovery(tx, attemptId);
+      await jobs.clearRecovery(tx, attemptId);
     });
   }
 
@@ -124,7 +105,7 @@ export class PaymentSettlementService {
   ): Promise<void> {
     const attempt = await settlement.lockAttempt(tx, attemptId);
     if (!attempt) return;
-    const outbox = await settlement.lockJobs(tx, attemptId);
+    const outbox = await jobs.lockJobs(tx, attemptId);
     const mock = outbox.find((row) => row.kind === OUTBOX_KIND.MOCK_PROVIDER_RESULT);
     const timeout = outbox.find((row) => row.kind === OUTBOX_KIND.PAYMENT_TIMEOUT);
     if (!mock || !timeout) throw new Error('Payment outbox is incomplete');
@@ -138,16 +119,15 @@ export class PaymentSettlementService {
     job?: PaymentJob,
     recoveryClaimId?: string,
   ): Promise<boolean> {
-    if (job && !(await settlement.ownsJob(tx, job))) return false;
-    if (recoveryClaimId && !(await settlement.canRecover(tx, mock.id, recoveryClaimId)))
-      return false;
+    if (job && !(await jobs.ownsJob(tx, job))) return false;
+    if (recoveryClaimId && !(await jobs.canRecover(tx, mock.id, recoveryClaimId))) return false;
     if (
       actor === 'recovery' ||
       mock.status !== OUTBOX_STATUS.FAILED ||
       timeout.status !== OUTBOX_STATUS.FAILED
     )
       return true;
-    return Math.max(mock.recoveries, timeout.recoveries) < settings().recoveries;
+    return Math.max(mock.recoveries, timeout.recoveries) < this.paymentConfig.recoveries;
   }
 
   private async applyReceipts(payment: LockedPayment, job?: PaymentJob): Promise<void> {
@@ -182,7 +162,7 @@ export class PaymentSettlementService {
     if (mock.status === OUTBOX_STATUS.FAILED && actor !== 'recovery' && !timely) return;
     await processReceipts(tx, invoice, attempt, receipts);
     if (job?.kind === OUTBOX_KIND.MOCK_PROVIDER_RESULT) {
-      await settlement.finishOutbox(tx, mock.id, OUTBOX_STATUS.DONE);
+      await jobs.finishOutbox(tx, mock.id, OUTBOX_STATUS.DONE);
     } else if (actor === 'recovery' && mock.status === OUTBOX_STATUS.FAILED && receipts.length) {
       await recoverOutbox(tx, mock.id, invoice, attemptId, actor);
     }

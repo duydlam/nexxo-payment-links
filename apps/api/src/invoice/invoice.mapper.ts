@@ -1,7 +1,7 @@
 // nexxo-fp: de5bd041
-import type { Invoice, InvoiceRow } from './invoice.types';
+import type { Invoice } from './invoice.types';
 
-export function invoiceView(row: InvoiceRow): Invoice {
+export function invoiceView(row: Invoice): Invoice {
   return {
     id: row.id,
     token: row.token,
@@ -9,7 +9,7 @@ export function invoiceView(row: InvoiceRow): Invoice {
     amount: row.amount,
     currency: row.currency,
     status: row.status,
-    expiresAt: row.expires_at,
-    createdAt: row.created_at,
+    expiresAt: row.expiresAt,
+    createdAt: row.createdAt,
   };
 }

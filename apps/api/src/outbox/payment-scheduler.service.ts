@@ -1,9 +1,9 @@
 // nexxo-fp: 391f71a7
-import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue, Worker } from 'bullmq';
 
-import { settings } from '../config/payment-settings';
+import { paymentSettings, type PaymentSettings, settings } from '../config/payment-settings';
 import { redisOptions } from '../redis/redis-options';
 
 import {
@@ -18,7 +18,8 @@ const logger = new Logger('PaymentScheduler');
 export async function startScheduler(
   run: () => Promise<void>,
   namespace: string,
-  config = new ConfigService(),
+  config: ConfigService,
+  intervalMs: number,
 ) {
   const opts = {
     prefix: namespace + 'nexxo',
@@ -29,10 +30,10 @@ export async function startScheduler(
   };
   const queue = new Queue(PAYMENT_QUEUE, opts);
   const worker = new Worker(PAYMENT_QUEUE, run, { ...opts, concurrency: SCAN_CONCURRENCY });
-  const logError = () => logger.error('Payment queue unavailable or scan failed');
-  queue.on('error', logError);
-  worker.on('error', logError);
-  worker.on('failed', logError);
+  // Connection errors may contain credentials. Log only a fixed operation label.
+  queue.on('error', () => logger.error('Payment scheduler queue connection failed'));
+  worker.on('error', () => logger.error('Payment scan worker connection failed'));
+  worker.on('failed', () => logger.error('Payment scan execution failed'));
   const close = async () => {
     try {
       await worker.close();
@@ -43,7 +44,7 @@ export async function startScheduler(
   try {
     await queue.upsertJobScheduler(
       PAYMENT_SCAN_JOB,
-      { every: settings().intervalMs },
+      { every: intervalMs },
       {
         name: PAYMENT_SCAN_JOB,
         opts: { removeOnComplete: SCAN_HISTORY_LIMIT, removeOnFail: SCAN_HISTORY_LIMIT },
@@ -64,12 +65,14 @@ export class PaymentScheduler implements OnModuleDestroy {
   constructor(
     private readonly scan: PaymentScan,
     private readonly config: ConfigService,
+    @Inject(paymentSettings.KEY) private readonly paymentConfig: PaymentSettings = settings(),
   ) {}
   async start() {
     this.running ??= startScheduler(
       () => this.scan.run(),
       this.config.get<string>('REDIS_KEY_PREFIX', ''),
       this.config,
+      this.paymentConfig.intervalMs,
     );
     try {
       await this.running;

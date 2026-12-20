@@ -2,13 +2,14 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
+import { setInvoiceStatus } from '../invoice/invoice.repository';
 import { InvoiceEntity } from '../invoice/invoice.entity';
 import { MerchantEntity } from '../merchant/entities/merchant.entity';
 import { INVOICE_STATUS } from '../invoice/invoice.constants';
 import { isPublicToken, publicLinkNotFound } from '../invoice/public-token.util';
-import { OUTBOX_KIND } from '../outbox/outbox.constants';
+import { enqueueAttempt } from '../outbox/job.repository';
 
-import { PaymentAttemptEntity, PaymentOutboxEntity } from './entities';
+import { PaymentAttemptEntity } from './entities';
 import { ATTEMPT_STATUS } from './payment.constants';
 import type { InvoiceStatus, PaymentCommand, PaymentView } from './payment.types';
 
@@ -140,6 +141,8 @@ export const insertAttempt = async (
   now: Date,
   config: { delayMs: number; timeoutMs: number },
 ) => {
+  const dueAt = new Date(now.getTime() + config.delayMs);
+  const timeoutAt = new Date(now.getTime() + config.timeoutMs);
   await tx.getRepository(PaymentAttemptEntity).insert({
     id,
     invoice_id: invoiceId,
@@ -148,28 +151,11 @@ export const insertAttempt = async (
     outcome: command.outcome,
     status: ATTEMPT_STATUS.PENDING,
     created_at: now,
-    due_at: new Date(now.getTime() + config.delayMs),
-    timeout_at: new Date(now.getTime() + config.timeoutMs),
+    due_at: dueAt,
+    timeout_at: timeoutAt,
   });
   await setInvoiceStatus(tx, invoiceId, INVOICE_STATUS.PENDING);
-  await tx
-    .getRepository(PaymentOutboxEntity)
-    .createQueryBuilder()
-    .insert()
-    .values([
-      {
-        attempt_id: id,
-        kind: OUTBOX_KIND.MOCK_PROVIDER_RESULT,
-        due_at: new Date(now.getTime() + config.delayMs),
-      },
-      {
-        attempt_id: id,
-        kind: OUTBOX_KIND.PAYMENT_TIMEOUT,
-        due_at: new Date(now.getTime() + config.timeoutMs),
-      },
-    ])
-    .updateEntity(false)
-    .execute();
+  await enqueueAttempt(tx, id, dueAt, timeoutAt);
 };
 
 export const lockInvoice = async (tx: EntityManager, invoiceId: string) => {
@@ -178,14 +164,6 @@ export const lockInvoice = async (tx: EntityManager, invoiceId: string) => {
     where: { id: invoiceId },
     lock: { mode: 'pessimistic_write' },
   });
-};
-
-export const setInvoiceStatus = async (
-  tx: EntityManager,
-  invoiceId: string,
-  status: InvoiceStatus,
-) => {
-  await tx.getRepository(InvoiceEntity).update(invoiceId, { status });
 };
 
 export const overlappingAttempt = async (

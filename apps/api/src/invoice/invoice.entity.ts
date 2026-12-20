@@ -1,4 +1,6 @@
 // nexxo-fp: 55da71ce
+import type { Invoice } from './invoice.types';
+import { MAX_DESCRIPTION_LENGTH } from './invoice.constants';
 import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity('invoices')
@@ -12,17 +14,17 @@ export class InvoiceEntity {
   @Column({ type: 'text', unique: true })
   token!: string;
 
-  @Column({ type: 'varchar', length: 255 })
+  @Column({ type: 'varchar', length: MAX_DESCRIPTION_LENGTH })
   description!: string;
 
   @Column({ type: 'bigint' })
   amount!: string;
 
   @Column({ type: 'text' })
-  currency!: 'VND' | 'USD';
+  currency!: Invoice['currency'];
 
   @Column({ type: 'text' })
-  status!: 'unpaid' | 'pending' | 'paid' | 'expired' | 'cancelled';
+  status!: Invoice['status'];
 
   @Column({ name: 'expires_at', type: 'timestamptz' })
   expiresAt!: Date;

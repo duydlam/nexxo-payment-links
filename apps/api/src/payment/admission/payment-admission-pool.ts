@@ -14,13 +14,6 @@ import {
   CHARGE_STATEMENT_TIMEOUT_MS,
 } from '../payment.constants';
 
-// Allow an HTTP request a short, bounded interval to register with PostgreSQL.
-// Expiry waits out this interval without holding its exclusive intake lock.
-
-export function registrationWait(expiresAt: Date, now: Date) {
-  return Math.max(0, expiresAt.getTime() + ADMISSION_REGISTRATION_MS - now.getTime());
-}
-
 // Keep charge admission and its transaction independent of the ordinary pool.
 // The transaction holds the intake lock until the attempt or rejection commits.
 @Injectable()

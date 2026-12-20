@@ -16,7 +16,7 @@ export interface PaymentRequest extends IncomingMessage {
 type Next = (error?: unknown) => void;
 const CHARGE_PATH = /^\/api\/public\/([^/]+)\/charge\/?$/i;
 
-function chargeToken(request: PaymentRequest): string | undefined {
+export function chargeToken(request: Pick<PaymentRequest, 'method' | 'url'>): string | undefined {
   if (request.method !== 'POST') return undefined;
   const path = (request.url ?? '').split('?')[0];
   const match = CHARGE_PATH.exec(path);

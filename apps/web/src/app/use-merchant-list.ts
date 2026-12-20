@@ -16,8 +16,21 @@ export function useMerchantList<T>(path: '/invoices' | '/reconciliations') {
     setLoading(true);
     setError('');
     try {
-      const { data } = await merchantApi.get<T[]>(path, { signal });
-      if (!signal.aborted) setItems(data);
+      // Keep search and totals consistent across the merchant's entire list.
+      const rows: T[] = [];
+      let after: string | undefined;
+      do {
+        const page = await merchantApi.get<T[]>(path, {
+          signal,
+          params: after ? { after } : undefined,
+        });
+        if (signal.aborted) return;
+        rows.push(...page.data);
+        const next: unknown = page.headers?.['x-next-cursor'];
+        if (next && next === after) throw new Error('Invalid page cursor');
+        after = typeof next === 'string' ? next : undefined;
+      } while (after);
+      setItems(rows);
     } catch (caught) {
       if (!signal.aborted) setError(errorMessage(caught));
     } finally {

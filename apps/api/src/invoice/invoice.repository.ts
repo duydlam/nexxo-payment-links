@@ -1,24 +1,13 @@
 // nexxo-fp: 22edcffb
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { EntityManager } from 'typeorm';
+import { In, type EntityManager } from 'typeorm';
 
+import { MERCHANT_PAGE_SIZE } from '../persistence/merchant-page';
 import { MerchantEntity } from '../merchant/entities/merchant.entity';
-import { INVOICE_STATUS } from './invoice.constants';
+import { invoiceView } from './invoice.mapper';
+import { INVOICE_STATUS, INVOICE_ERROR } from './invoice.constants';
 import { InvoiceEntity } from './invoice.entity';
-import type { InvoiceRow } from './invoice.types';
-
-const invoiceRow = (entity: InvoiceEntity): InvoiceRow => {
-  return {
-    id: entity.id,
-    token: entity.token,
-    description: entity.description,
-    amount: entity.amount,
-    currency: entity.currency,
-    status: entity.status,
-    expires_at: entity.expiresAt,
-    created_at: entity.createdAt,
-  };
-};
+import type { Invoice } from './invoice.types';
 
 const invoiceFields = {
   id: true,
@@ -34,15 +23,35 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class InvoiceRepository {
+  readonly pageIds = (manager: EntityManager, merchantId: string, after?: string) => {
+    const query = manager
+      .getRepository(InvoiceEntity)
+      .createQueryBuilder('i')
+      .select('i.id', 'id')
+      .where('i.merchantId = :merchantId', { merchantId });
+    if (after)
+      query.andWhere(
+        '(i.createdAt,i.id) < (SELECT created_at,id FROM invoices WHERE merchant_id=:merchantId AND id=:after)',
+        { after },
+      );
+    return query
+      .orderBy('i.createdAt', 'DESC')
+      .addOrderBy('i.id', 'DESC')
+      .limit(MERCHANT_PAGE_SIZE + 1)
+      .getRawMany<{ id: string }>();
+  };
+
   readonly dueForRefresh = (
     manager: EntityManager,
     merchantId: string,
+    ids: string[],
   ): Promise<{ id: string }[]> => {
     return manager
       .getRepository(InvoiceEntity)
       .createQueryBuilder('i')
       .select('i.id', 'id')
       .where('i.merchantId = :merchantId', { merchantId })
+      .andWhere('i.id IN (:...ids)', { ids })
       .andWhere(
         `((i.status = :unpaid AND i.expiresAt <= clock_timestamp()) OR
           (i.status = :pending AND EXISTS (
@@ -57,7 +66,7 @@ export class InvoiceRepository {
   };
 
   private readonly ownerScope = (id: string, merchantId: string) => {
-    if (!uuid.test(id)) throw new NotFoundException('Không tìm thấy invoice');
+    if (!uuid.test(id)) throw new NotFoundException(INVOICE_ERROR.NOT_FOUND);
     return { id, merchantId };
   };
 
@@ -67,7 +76,7 @@ export class InvoiceRepository {
     id: string,
   ): Promise<void> => {
     if (!(await manager.getRepository(InvoiceEntity).existsBy(this.ownerScope(id, merchantId))))
-      throw new NotFoundException('Không tìm thấy invoice');
+      throw new NotFoundException(INVOICE_ERROR.NOT_FOUND);
   };
 
   readonly owned = async (
@@ -75,26 +84,27 @@ export class InvoiceRepository {
     merchantId: string,
     id: string,
     lock = false,
-  ): Promise<InvoiceRow> => {
+  ): Promise<Invoice> => {
     const entity = await manager.getRepository(InvoiceEntity).findOne({
       select: invoiceFields,
       where: this.ownerScope(id, merchantId),
       lock: lock ? { mode: 'pessimistic_write' } : undefined,
     });
-    if (!entity) throw new NotFoundException('Không tìm thấy invoice');
-    return invoiceRow(entity);
+    if (!entity) throw new NotFoundException(INVOICE_ERROR.NOT_FOUND);
+    return invoiceView(entity);
   };
 
   readonly listOwned = async (
     manager: EntityManager,
     merchantId: string,
-  ): Promise<InvoiceRow[]> => {
+    ids: string[],
+  ): Promise<Invoice[]> => {
     const entities = await manager.getRepository(InvoiceEntity).find({
       select: invoiceFields,
-      where: { merchantId },
+      where: { merchantId, id: In(ids) },
       order: { createdAt: 'DESC', id: 'DESC' },
     });
-    return entities.map(invoiceRow);
+    return entities.map(invoiceView);
   };
 
   readonly create = async (
@@ -123,14 +133,6 @@ export class InvoiceRepository {
       .returning(['id'])
       .execute();
     return result.raw[0];
-  };
-
-  readonly updateStatus = async (
-    manager: EntityManager,
-    id: string,
-    status: InvoiceEntity['status'],
-  ): Promise<void> => {
-    await manager.getRepository(InvoiceEntity).update(id, { status });
   };
 
   readonly publicId = async (
@@ -162,3 +164,11 @@ export class InvoiceRepository {
       >();
   };
 }
+
+export const setInvoiceStatus = async (
+  tx: EntityManager,
+  invoiceId: string,
+  status: Invoice['status'],
+) => {
+  await tx.getRepository(InvoiceEntity).update(invoiceId, { status });
+};

@@ -1,6 +1,8 @@
 // nexxo-fp: 83d2b12d
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Query, Res, Controller, Get, UseGuards } from '@nestjs/common';
 
+import type { ServerResponse } from 'node:http';
+import { MerchantPage, sendPage } from '../persistence/merchant-page';
 import type { RequestIdentity } from '../auth/auth.types';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -12,7 +14,11 @@ import { ReconciliationRepository } from './reconciliation.repository';
 export class ReconciliationController {
   constructor(private readonly reads: ReconciliationRepository) {}
   @Get()
-  list(@CurrentUser() user: RequestIdentity) {
-    return this.reads.forMerchant(user.sub);
+  async list(
+    @CurrentUser() user: RequestIdentity,
+    @Query() page: MerchantPage,
+    @Res({ passthrough: true }) response: ServerResponse,
+  ) {
+    return sendPage(response, await this.reads.forMerchant(user.sub, page.after));
   }
 }

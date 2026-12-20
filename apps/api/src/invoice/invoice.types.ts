@@ -11,14 +11,3 @@ export interface Invoice {
   expiresAt: Date;
   createdAt: Date;
 }
-
-export interface InvoiceRow {
-  id: string;
-  token: string;
-  description: string;
-  amount: string;
-  currency: Invoice['currency'];
-  status: Invoice['status'];
-  expires_at: Date;
-  created_at: Date;
-}

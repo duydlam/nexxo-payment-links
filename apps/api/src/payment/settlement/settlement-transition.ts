@@ -1,4 +1,5 @@
 // nexxo-fp: 3a589637
+import * as jobs from '../../outbox/job.repository';
 import type { EntityManager } from 'typeorm';
 
 import { AUDIT_EVENT } from '../../audit/audit.constants';
@@ -8,7 +9,8 @@ import { OUTBOX_KIND, OUTBOX_STATUS } from '../../outbox/outbox.constants';
 import { databaseTime } from '../../persistence/database-time';
 
 import { ATTEMPT_STATUS } from '../payment.constants';
-import { setInvoiceStatus, type SettlementInvoice } from '../payment.repository';
+import { setInvoiceStatus } from '../../invoice/invoice.repository';
+import type { SettlementInvoice } from '../payment.repository';
 import type { SettlementTransition } from './settlement-decision.util';
 import * as settlement from './settlement.repository';
 import type { LockedPayment, SettlementActor } from './settlement.types';
@@ -30,9 +32,9 @@ export async function applyTransition(
   if (completed.status === OUTBOX_STATUS.FAILED) {
     await recoverOutbox(tx, completed.id, invoice, attempt.id, actor);
   } else {
-    await settlement.finishOutbox(tx, completed.id, OUTBOX_STATUS.DONE);
+    await jobs.finishOutbox(tx, completed.id, OUTBOX_STATUS.DONE);
   }
-  if (timely) await settlement.finishOutbox(tx, timeout.id, OUTBOX_STATUS.SKIPPED);
+  if (timely) await jobs.finishOutbox(tx, timeout.id, OUTBOX_STATUS.SKIPPED);
   await auditTransition(payment, transition);
   attempt.status = transition.attemptStatus;
   if (transition.transactionId !== null) attempt.transaction_id = transition.transactionId;
@@ -75,7 +77,7 @@ export async function recoverOutbox(
   attemptId: string,
   actor: SettlementActor,
 ): Promise<void> {
-  const row = await settlement.recoverOutbox(tx, id);
+  const row = await jobs.recoverOutbox(tx, id);
   if (!row) return;
   await audit(tx, AUDIT_EVENT.OUTBOX_RECOVERED, {
     invoiceId: invoice.id,

@@ -103,7 +103,7 @@ integration('merchant invoices and reconciliation', () => {
 
   it('enforces ownership and exposes exactly six public fields', async () => {
     const invoice = await merchant.create(a, 'private', input);
-    expect((await merchant.list(b)).some((item) => item.id === invoice.id)).toBe(false);
+    expect((await merchant.list(b)).items.some((item) => item.id === invoice.id)).toBe(false);
     for (const id of [invoice.id, '00000000-0000-0000-0000-000000000000', 'malformed']) {
       await expect(merchant.get(b, id)).rejects.toThrow('Không tìm thấy invoice');
       await expect(merchant.cancel(b, id)).rejects.toThrow('Không tìm thấy invoice');
@@ -119,7 +119,7 @@ integration('merchant invoices and reconciliation', () => {
         'Payment link không tồn tại hoặc không hợp lệ',
       );
     }
-    expect(await reads.forMerchant(b)).toEqual([]);
+    expect((await reads.forMerchant(b)).items).toEqual([]);
   });
 
   it('preserves exact bigint amounts and creates zero invoices without payment work', async () => {
@@ -209,7 +209,7 @@ integration('merchant invoices and reconciliation', () => {
     await seed(db, false);
     await seed(db, false);
     const [{ id }] = await db.query("SELECT id FROM merchants WHERE email='seed@example.test'");
-    const rows = await reads.forMerchant(id);
+    const rows = (await reads.forMerchant(id)).items;
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => row.reason).sort()).toEqual(
       ['Late Success', 'Potential Duplicate Payment'].sort(),
@@ -228,14 +228,14 @@ integration('merchant invoices and reconciliation', () => {
         ].sort(),
       );
     }
-    expect(await reads.forMerchant(b)).toEqual([]);
+    expect((await reads.forMerchant(b)).items).toEqual([]);
     const userInvoice = await merchant.create(id, 'user-created', input);
     await seed(db, true);
     await seed(db, true);
-    expect(await reads.forMerchant(id)).toEqual([]);
+    expect((await reads.forMerchant(id)).items).toEqual([]);
     expect((await merchant.get(id, userInvoice.id)).id).toBe(userInvoice.id);
     await seed(db, false);
-    expect(await reads.forMerchant(id)).toHaveLength(2);
+    expect((await reads.forMerchant(id)).items).toHaveLength(2);
     await seed(db, true);
     expect((await merchant.get(id, userInvoice.id)).id).toBe(userInvoice.id);
   });

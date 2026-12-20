@@ -8,7 +8,7 @@ import {
   PRODUCTION_REDIS_DATABASE,
 } from './redis.constants';
 
-export function redisDatabase(config = new ConfigService()) {
+export function redisDatabase(config: ConfigService) {
   const value = config.get<string>('REDIS_DB');
   if (value === undefined)
     return config.get<string>('NODE_ENV') === 'production'

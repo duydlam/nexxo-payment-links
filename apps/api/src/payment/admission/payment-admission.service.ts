@@ -1,11 +1,11 @@
 // nexxo-fp: 23debc86
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { DataSource, type EntityManager } from 'typeorm';
+import type { EntityManager } from 'typeorm';
 
 import { AUDIT_EVENT } from '../../audit/audit.constants';
 import { audit } from '../../audit/audit.repository';
-import { settings } from '../../config/payment-settings';
+import { paymentSettings, type PaymentSettings, settings } from '../../config/payment-settings';
 import { INVOICE_STATUS } from '../../invoice/invoice.constants';
 import { databaseTime } from '../../persistence/database-time';
 import { requestKey, saveKey } from '../../persistence/request-key.repository';
@@ -35,8 +35,9 @@ interface ChargeContext {
 @Injectable()
 export class PaymentAdmissionService {
   constructor(
-    private readonly db: DataSource,
-    @Optional() private readonly admissionPool?: PaymentAdmissionPool,
+    @Inject(PaymentAdmissionPool)
+    private readonly admissionPool: Pick<PaymentAdmissionPool, 'transaction'>,
+    @Inject(paymentSettings.KEY) private readonly paymentConfig: PaymentSettings = settings(),
   ) {}
 
   async admit(
@@ -58,7 +59,7 @@ export class PaymentAdmissionService {
         key,
       );
     };
-    return admission ? admission.run(decide) : (this.admissionPool ?? this.db).transaction(decide);
+    return admission ? admission.run(decide) : this.admissionPool.transaction(decide);
   }
 
   private async decide(ctx: ChargeContext, key?: string): Promise<Decision> {
@@ -135,7 +136,7 @@ export class PaymentAdmissionService {
     const now = await databaseTime(tx);
     const id = randomUUID();
     const reference = randomUUID();
-    await insertAttempt(tx, current.id, command, id, reference, now, settings());
+    await insertAttempt(tx, current.id, command, id, reference, now, this.paymentConfig);
     await saveKey(tx, hash, { resultId: id });
     const fields = this.auditContext(ctx);
     await audit(tx, AUDIT_EVENT.PAYMENT_STARTED, {
