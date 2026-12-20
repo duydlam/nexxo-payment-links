@@ -6,9 +6,39 @@ Local and released evidence for the [45 acceptance criteria](../requirements.md#
 
 ## Released baseline
 
-[Production 24792de](https://github.com/duydlam/nexxo-payment-links/pull/2#issuecomment-7869964753) has three Chrome captures and 29 HTTP checks. Two JWT sessions in Redis DB 1 fell to one and then zero after separate logouts. A single BullMQ schedule ran with zero failed jobs. The worker processed four mock results and skipped four timeouts. Scoped cleanup removed 65 test rows. See the [verification log](../agent-log/20261219-154440-db1-production-verification.md), [release](https://github.com/duydlam/nexxo-payment-links/actions/runs/50504890595) and [CI](https://github.com/duydlam/nexxo-payment-links/actions/runs/50504890636). The changes under review still require a new production check after merge.
+[Production 9fc7547 · PR #3](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435) passed [main CI](https://github.com/duydlam/nexxo-payment-links/actions/runs/50584003379) and [release](https://github.com/duydlam/nexxo-payment-links/actions/runs/50584003414). The migration completed and all three pods ran the expected image versions with zero restarts. Chrome desktop covered a new merchant, link sharing, a failed card charge, manual refresh, QR retry and paid status for both parties. The PR includes three payer screenshots and the [27 HTTP checks and cleanup counts](https://github.com/duydlam/nexxo-payment-links/blob/4e41d56602a3598e81823d1fd67f3b23a4e6fada/agent-log/20261220-053417-pr3-production.md). The worker ran one schedule on Redis DB 1 with zero failed jobs. Session revocation was checked through HTTP 401 responses. All nine business tables returned to baseline.
 
-## What ran
+### Earlier release
+
+[Production 24792de](https://github.com/duydlam/nexxo-payment-links/pull/2#issuecomment-7869964753) has three Chrome captures and 29 HTTP checks. Two JWT sessions in Redis DB 1 fell to one and then zero after separate logouts. A single BullMQ schedule ran with zero failed jobs. The worker processed four mock results and skipped four timeouts. Scoped cleanup removed 65 test rows. See the [verification log](../agent-log/20261219-154440-db1-production-verification.md), [release](https://github.com/duydlam/nexxo-payment-links/actions/runs/50504890595) and [CI](https://github.com/duydlam/nexxo-payment-links/actions/runs/50504890636).
+
+## Local boundary review
+
+These checks target local changes after PR #3. Production evidence above applies only to the named commits.
+
+### Automated checks
+
+Run `docker compose -f compose.test.yaml up -d --wait` and `pnpm test:coverage` with disposable integration services. Run `pnpm exec nx run-many -t lint typecheck build test --skip-nx-cache` for the workspace checks. With the local app stack running, use `node --test apps/api/tests/http.mjs` for the HTTP checks.
+
+| Suite                         | Passed          | Statements | Branches | Functions | Lines  |
+| ----------------------------- | --------------- | ---------- | -------- | --------- | ------ |
+| API with PostgreSQL and Redis | 142 in 16 files | 84.37%     | 80.11%   | 83.11%    | 87.00% |
+| Web                           | 59 in 5 files   | 84.66%     | 79.83%   | 79.84%    | 86.66% |
+
+- [Admission tests](../apps/api/src/payment/payment-admission.integration.spec.ts) exercise partial HTTP bodies, delayed lock registration, abort, read timeout and capacity. When two eligible charges wait past expiry, rolling back A still lets B create one attempt and two Outbox records. A replay of B returns the same attempt. No premature expiry event occurs.
+- [Worker tests](../apps/api/src/payment/worker-crash.integration.spec.ts) kill a [handler process](../apps/api/tests/worker-crash.fixture.cjs) after the durable mock charge and, separately, after receipt commit. A second process takes over after lease expiry. Each run ends paid with one charge, one receipt and one success event. The original claim loses write access. This tests handler recovery locally, without terminating a K3s pod.
+- [Checkout tests](../apps/web/src/app/checkout-time.spec.tsx) cover clock skew, exact expiry, missing clock samples, long timers, stale callbacks, manual refresh and resend. Both [HTTP tests](../apps/api/tests/http.mjs) passed against Docker, including the server time header, CORS exposure, cache policy and unchanged public fields.
+
+### Local Chrome evidence
+
+Chrome 159.0.8154.108 ran headless through DevTools on an isolated local Compose project. No Playwright. Screenshots contain synthetic data. The clipboard was intercepted in memory. Click **Làm mới** to retrieve a payment result.
+
+1. [Create invoice](../evidence/payment-boundary/01-invoice.png) → [open checkout](../evidence/payment-boundary/02-fast-clock.png) → [card pending](../evidence/payment-boundary/03-pending.png) → [failure after refresh](../evidence/payment-boundary/04-retry.png). [Reopen on mobile](../evidence/payment-boundary/05-mobile.png) shows no stale error. QR retry succeeds for [payer](../evidence/payment-boundary/06-paid.png) and [merchant](../evidence/payment-boundary/07-merchant.png).
+2. [16 paid invoices](../evidence/payment-boundary/08-matrix.png). Create separate invoices for four methods × USD/VND × success/failure. Use Chrome to submit each charge. Reopen each of the eight failures and retry with another method. SQL for this batch before and after restarting API and worker returned 16 paid invoices, 24 attempts, 24 distinct charges, 24 processed receipts and zero reconciliation rows.
+3. With `PAYMENT_LINK_TTL_MS=4000`, open the same invoice with client time [24 hours behind](../evidence/payment-boundary/09-slow-clock.png) and [24 hours ahead](../evidence/payment-boundary/10-fast-clock.png). The two views intentionally match. Both reached [expired](../evidence/payment-boundary/11-idle-expired.png) within 14 ms of the deadline in this run, with one GET and zero POSTs per tab before manual refresh. An accepted [pending payment past expiry](../evidence/payment-boundary/12-pending-after-expiry.png) became [paid on refresh](../evidence/payment-boundary/13-paid-after-expiry.png). [Zero USD](../evidence/payment-boundary/14-zero.png) was paid immediately.
+4. Restore the default TTL. Run `pnpm seed:local` twice. The [seed merchant](../evidence/payment-boundary/15-reconciliation.png) saw two rows after each run. [Cancelled checkout](../evidence/payment-boundary/16-cancelled.png) offered no charge. [Another merchant](../evidence/payment-boundary/17-isolation.png) saw no reconciliation rows. [Invalid link](../evidence/payment-boundary/18-invalid.png) disclosed no merchant details. Two runs of `pnpm seed:local:clean` each left zero reconciliation rows and 48 non-seed invoices (47 before seeding plus one cancellation test).
+
+## What ran on PR #3
 
 | Evaluation                                         | Observed result                                                                                                                                                                                  |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -21,7 +51,7 @@ Local and released evidence for the [45 acceptance criteria](../requirements.md#
 | Redis stopped for the same interval                | On reconnect, one charge, attempt failed, invoice unpaid, one Late Success.                                                                                                                      |
 | Local seed and cleanup                             | Repeated seed kept two rows. Two cleanups left zero. Reseed restored two. Final cleanup left zero while all three unrelated Chrome invoices remained.                                            |
 | Independent queue consumers                        | Two BullMQ consumers registered one scheduler and held different ticks concurrently. A separate locked row was skipped.                                                                          |
-| K3s preparation                                    | Bash syntax and invalid-tag rejection checked locally. No release or production migration was run from this branch.                                                                              |
+| K3s preparation                                    | Bash syntax and invalid-tag rejection checked locally. The subsequent main release is recorded above.                                                                                            |
 
 ## Submission regression checks
 
@@ -49,6 +79,8 @@ Run `pnpm test:coverage` with the [isolated test services](../README.md#developm
 The following original Chrome and outage observations predate this follow-up. The follow-up repeated the targeted regressions above. The test provider normally emits a single response per attempt.
 
 ## Chrome review of this branch
+
+These earlier captures document PR #3 before merge.
 
 Chrome 159 headless ran through the DevTools Protocol with temporary local profiles, separate payer contexts and no Playwright. The local Compose stack used loopback ports 14200 and 13000. A temporary proxy on 14201 injected faults and compared request bodies and keys without logging credentials or links. The screenshots contain synthetic data only.
 
@@ -103,13 +135,13 @@ A copied link for each terminal state remained readable without charge actions. 
 | AC-01, AC-25–27    | [Account and session tests](../apps/api/src/auth/auth.service.spec.ts), [guard tests](../apps/api/src/auth/jwt-auth.guard.spec.ts), [React session cases](../apps/web/src/app/edge-cases.spec.tsx). Concurrent registration, independent sessions, revocation, expiry and account switching. |
 | AC-02–03, AC-28    | [Ownership and public data](../apps/api/src/merchant/merchant.service.spec.ts), [HTTP checks](../apps/api/tests/http.mjs), [public Axios checks](../apps/web/src/app/edge-cases.spec.tsx). Compare cross-owner and missing IDs, exact six fields and absence of Bearer on public requests.   |
 | AC-04–06, AC-29–31 | [Money conversions](../apps/web/src/app/money.spec.ts), [validation and persistence](../apps/api/src/merchant/merchant.service.spec.ts) and direct HTTP attempts to change amount or currency. Both zero currencies reject charge.                                                           |
-| AC-07–10, AC-13    | [Payment integration matrix](../apps/api/src/payment/payment.integration.spec.ts) covers all 16 combinations. [Component tests](../apps/web/src/app/app.spec.tsx) cover refresh and reopening. Chrome exercised card failure and QR success on VND.                                          |
+| AC-07–10, AC-13    | [Payment integration matrix](../apps/api/src/payment/payment.integration.spec.ts) covers all 16 combinations. [Component tests](../apps/web/src/app/app.spec.tsx) cover refresh and reopening. The [local Chrome review](#local-boundary-review) covers all 16 combinations.                 |
 | AC-11–12, AC-35    | [Two lock orders](../apps/api/src/boundaries.spec.ts), [cancel and retry](../apps/api/src/merchant/merchant.service.spec.ts) and [exhausted recovery](../apps/api/src/scan.spec.ts).                                                                                                         |
 | AC-14–17, AC-32–34 | [Payment timing](../apps/api/src/payment/payment.integration.spec.ts), [controlled expiry clock](../apps/api/src/boundaries.spec.ts) and [claim recovery](../apps/api/src/scan.spec.ts). Exact deadline, rollback, late responses with B absent, pending or paid, and configuration changes. |
 | AC-18–22, AC-36–39 | [Scoped key decisions](../apps/api/src/schema.spec.ts), [concurrent requests](../apps/api/src/payment/payment.integration.spec.ts), [manual retry behavior](../apps/web/src/app/edge-cases.spec.tsx). A failed replay does not undo a newer payment.                                         |
 | AC-23, AC-44       | [Audit counts and rejection causes](../apps/api/src/boundaries.spec.ts), [receipt order](../apps/api/src/payment/payment.integration.spec.ts) and [Outbox failure handling](../apps/api/src/scan.spec.ts).                                                                                   |
 | AC-40–43           | [Provider classifications](../apps/api/src/payment/payment.integration.spec.ts) use real PostgreSQL transactions. [Seed tests](../apps/api/src/merchant/merchant.service.spec.ts) cover cleanup, repeatability and an existing unmarked account. Seed screenshots demonstrate display only.  |
-| AC-24, AC-45       | [README](../README.md), [agent task logs](../agent-log/), [CI](../.github/workflows/ci.yml) and this review. See the [released smoke check](https://github.com/duydlam/nexxo-payment-links/pull/2#issuecomment-7869964753) for registration and checkout.                                    |
+| AC-24, AC-45       | [README](../README.md), [agent task logs](../agent-log/), [CI](../.github/workflows/ci.yml) and this review. See the [released smoke check](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435) for registration and checkout.                                    |
 
 ## Review boundary
 

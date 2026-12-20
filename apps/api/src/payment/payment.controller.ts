@@ -2,6 +2,7 @@
 import { Body, Controller, Get, Headers, Param, Post, Req } from '@nestjs/common';
 import { IsIn } from 'class-validator';
 import { PaymentService } from './payment.service';
+import type { PaymentRequest } from './payment-admission.middleware';
 import type { PaymentMethod, PaymentOutcome, PaymentView } from './payment.types';
 
 class ChargeDto {
@@ -10,10 +11,6 @@ class ChargeDto {
 
   @IsIn(['success', 'fail'])
   outcome!: PaymentOutcome;
-}
-
-interface ChargeRequest {
-  paymentReceivedAt?: Date;
 }
 
 @Controller('public')
@@ -25,9 +22,15 @@ export class PaymentController {
     @Param('token') token: string,
     @Headers('idempotency-key') key: string | undefined,
     @Body() command: ChargeDto,
-    @Req() request: ChargeRequest,
+    @Req() request: PaymentRequest,
   ): Promise<PaymentView> {
-    return this.payments.charge(token, key, command, request.paymentReceivedAt);
+    return this.payments.charge(
+      token,
+      key,
+      command,
+      request.paymentReceivedAt,
+      request.paymentAdmission,
+    );
   }
 
   @Get(':token/attempts/:reference')

@@ -1,8 +1,12 @@
 // nexxo-fp: b04f8d7f
-import { ServiceUnavailableException } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { request } from 'node:http';
+import { PaymentController } from './payment.controller';
+import { paymentAdmissionMiddleware } from './payment-admission.middleware';
+import { type INestApplication, ValidationPipe, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { PaymentScan } from '../scan';
 import { integration, testDb } from '../testing';
 import { MockProviderService } from './mock-provider.service';
@@ -10,6 +14,8 @@ import { PaymentAdmissionPool } from './payment-admission-pool';
 import { PaymentService } from './payment.service';
 
 integration('payment admission with independent pools', () => {
+  let http: INestApplication;
+  let origin: string;
   let db: DataSource;
   let main: DataSource;
   let intake: PaymentAdmissionPool;
@@ -25,9 +31,20 @@ integration('payment admission with independent pools', () => {
     await intake.prepare();
     payments = new PaymentService(main, new MockProviderService(main), intake);
     replica = new PaymentService(db, new MockProviderService(db));
+    const moduleRef = await Test.createTestingModule({
+      controllers: [PaymentController],
+      providers: [{ provide: PaymentService, useValue: payments }],
+    }).compile();
+    http = moduleRef.createNestApplication({ logger: false });
+    http.use(paymentAdmissionMiddleware(intake));
+    http.setGlobalPrefix('api');
+    http.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }));
+    await http.listen(0, '127.0.0.1');
+    origin = await http.getUrl();
   }, 60000);
 
   afterAll(async () => {
+    await http?.close();
     await intake?.onModuleDestroy();
     if (main?.isInitialized) await main.destroy();
     if (db?.isInitialized) await db.destroy();
@@ -218,4 +235,179 @@ integration('payment admission with independent pools', () => {
       await Promise.allSettled(tasks);
     }
   }, 15000);
+
+  // Send the HTTP headers and only the first byte. Nest cannot validate the DTO yet.
+  function begin(token: string, key = randomUUID()) {
+    const req = request(origin + '/api/public/' + token + '/charge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    });
+    const status = new Promise<number>((resolve) => {
+      req.on('response', (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on('error', () => resolve(0));
+    });
+    req.write('{');
+    return {
+      status,
+      abort: () => req.destroy(),
+      finish: (body: object = command) => req.end(JSON.stringify(body).slice(1)),
+    };
+  }
+
+  async function waitForReaders(count: number) {
+    await waitUntil(async () => {
+      const [row] =
+        await db.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory'
+        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+        AND mode='ShareLock' AND granted`);
+      return row.n === count;
+    });
+  }
+
+  it.each(['disconnect', 'database'] as const)(
+    'keeps B admitted when A rolls back (%s) while expiry waits',
+    async (cause) => {
+      if (cause === 'database') {
+        await db.query(`CREATE FUNCTION rollback_card() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'Rollback only A'; END $$;
+        CREATE TRIGGER rollback_card BEFORE INSERT ON attempts
+        FOR EACH ROW WHEN (NEW.method='card') EXECUTE FUNCTION rollback_card()`);
+      }
+      const item = await invoice(1200);
+      const rowLock = db.createQueryRunner();
+      await rowLock.connect();
+      await rowLock.startTransaction();
+      await rowLock.query('SELECT id FROM invoices WHERE id=$1 FOR UPDATE', [item.id]);
+      const key = randomUUID();
+      const firstKey = randomUUID();
+      const a = begin(item.token, firstKey);
+      const b = begin(item.token, key);
+      let sweep: Promise<void> | undefined;
+      try {
+        await waitForReaders(2);
+        if (cause === 'database') {
+          a.finish();
+          await waitForKey(firstKey);
+          b.finish({ ...command, method: 'qr' });
+          await waitForKey(key);
+        }
+        await db.query(
+          `SELECT pg_sleep(greatest(0,extract(epoch from (expires_at-clock_timestamp())))+0.3) FROM invoices WHERE id=$1`,
+          [item.id],
+        );
+        sweep = replica.refresh(item.id, 'sweep');
+        await waitUntil(
+          async () =>
+            (
+              await db.query(`SELECT 1 FROM pg_locks WHERE locktype='advisory'
+        AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND NOT granted`)
+            ).length > 0,
+        );
+        if (cause === 'disconnect') {
+          a.abort();
+          await waitForReaders(1);
+          b.finish({ ...command, method: 'qr' });
+          await waitForKey(key);
+        }
+        await rowLock.commitTransaction();
+        if (cause === 'database') expect(await a.status).toBe(500);
+        expect(await b.status).toBe(201);
+        await sweep;
+        const [state] = await db.query(
+          `SELECT i.status,
+       (SELECT count(*)::int FROM attempts WHERE invoice_id=i.id) attempts,
+       (SELECT count(*)::int FROM audit_events WHERE invoice_id=i.id AND event='INVOICE_EXPIRED') expired,
+       (SELECT count(*)::int FROM outbox o JOIN attempts a ON a.id=o.attempt_id WHERE a.invoice_id=i.id) jobs
+       FROM invoices i WHERE i.id=$1`,
+          [item.id],
+        );
+        expect(state).toEqual({ status: 'pending', attempts: 1, expired: 0, jobs: 2 });
+        const replay = begin(item.token, key);
+        replay.finish({ ...command, method: 'qr' });
+        expect(await replay.status).toBe(201);
+      } finally {
+        a.abort();
+        b.abort();
+        if (rowLock.isTransactionActive) await rowLock.rollbackTransaction();
+        await rowLock.release();
+        await sweep;
+        if (cause === 'database')
+          await db.query('DROP TRIGGER rollback_card ON attempts; DROP FUNCTION rollback_card()');
+      }
+    },
+    15000,
+  );
+
+  it('drops invalid bodies, releases disconnected and timed out reservations, and bounds capacity', async () => {
+    const item = await invoice(30000);
+    const held = Array.from({ length: 4 }, () => begin(item.token));
+    try {
+      await waitForReaders(4);
+      const excess = begin(item.token);
+      excess.finish();
+      expect(await excess.status).toBe(503);
+      held[0].abort();
+      held[1].finish({ method: 'invalid' });
+      held[2].abort();
+      expect(await held[1].status).toBe(400);
+      expect(await held[3].status).toBe(408);
+      await waitForReaders(0);
+      expect(await db.query('SELECT id FROM attempts WHERE invoice_id=$1', [item.id])).toEqual([]);
+      const next = begin(item.token);
+      next.finish();
+      expect(await next.status).toBe(201);
+    } finally {
+      held.forEach((entry) => entry.abort());
+    }
+  }, 15000);
+
+  it('lets a pre-deadline HTTP arrival register after the sweep first observes expiry', async () => {
+    const item = await invoice(30000);
+    const original = intake.admit.bind(intake);
+    let sweep: Promise<void> | undefined;
+    // Hold the middleware between capturing arrival and opening its transaction.
+    // Move only this fixture's deadline to 1 ms after the captured arrival.
+    const delayed = vi
+      .spyOn(intake, 'admit')
+      .mockImplementationOnce(async (token, receivedAt, started) => {
+        await db.query('UPDATE invoices SET expires_at=$2 WHERE id=$1', [
+          item.id,
+          new Date(receivedAt.getTime() + 1),
+        ]);
+        await db.query('SELECT pg_sleep(0.01)');
+        sweep = replica.refresh(item.id, 'sweep');
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return original(token, receivedAt, started);
+      });
+    try {
+      const client = begin(item.token);
+      client.finish();
+      expect(await client.status).toBe(201);
+      expect(delayed).toHaveBeenCalledOnce();
+      await sweep;
+      expect(await db.query('SELECT status FROM invoices WHERE id=$1', [item.id])).toEqual([
+        { status: 'pending' },
+      ]);
+      expect(
+        await db.query(
+          "SELECT id FROM audit_events WHERE invoice_id=$1 AND event='INVOICE_EXPIRED'",
+          [item.id],
+        ),
+      ).toEqual([]);
+    } finally {
+      delayed.mockRestore();
+      await sweep;
+    }
+  });
+
+  it('declines registration outside its budget and releases the transaction', async () => {
+    const item = await invoice(30000);
+    await expect(
+      intake.admit(item.token, new Date(), performance.now() - 1000),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await waitForReaders(0);
+  });
 });

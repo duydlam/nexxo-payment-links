@@ -1,5 +1,13 @@
 // nexxo-fp: ce77419d
-import { Module } from '@nestjs/common';
+import {
+  Module,
+  type CallHandler,
+  type ExecutionContext,
+  type NestInterceptor,
+} from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import type { ServerResponse } from 'node:http';
+import { tap } from 'rxjs';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { MerchantModule } from '../merchant/merchant.module';
@@ -7,7 +15,22 @@ import { HealthModule } from '../health/health.module';
 import { AppController } from './app.controller';
 import { RedisModule } from '../redis/redis.module';
 
+// Sample time after the handler finishes, including any wait for a row lock.
+// A cached response would provide a stale clock and invoice status together.
+const responseClock: NestInterceptor = {
+  intercept(context: ExecutionContext, next: CallHandler) {
+    const response = context.switchToHttp().getResponse<ServerResponse>();
+    return next.handle().pipe(
+      tap(() => {
+        response.setHeader('Cache-Control', 'no-store');
+        response.setHeader('X-Server-Time', String(Date.now()));
+      }),
+    );
+  },
+};
+
 @Module({
+  providers: [{ provide: APP_INTERCEPTOR, useValue: responseClock }],
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: ['apps/api/.env', '.env'] }),
     RedisModule,

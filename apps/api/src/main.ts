@@ -6,6 +6,7 @@ import { DataSource } from 'typeorm';
 import { AppModule } from './app/app.module';
 import { PaymentService } from './payment/payment.service';
 import { PaymentAdmissionPool } from './payment/payment-admission-pool';
+import { paymentAdmissionMiddleware } from './payment/payment-admission.middleware';
 import { migrate } from './schema';
 import { PaymentScan, startScheduler } from './scan';
 import { settings } from './shared';
@@ -50,14 +51,14 @@ async function bootstrap(): Promise<void> {
     return;
   }
   if (!http) throw new Error('Invalid process mode');
-  await app.get(PaymentAdmissionPool).prepare();
-  // Capture arrival before Nest parses the body or runs validation.
-  http.use((request: { paymentReceivedAt?: Date }, _response: unknown, next: () => void) => {
-    request.paymentReceivedAt = new Date();
-    next();
-  });
+  const admission = app.get(PaymentAdmissionPool);
+  await admission.prepare();
   http.setGlobalPrefix('api');
-  http.enableCors({ origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:4200' });
+  http.enableCors({
+    origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:4200',
+    exposedHeaders: ['X-Server-Time'],
+  });
+  http.use(paymentAdmissionMiddleware(admission));
   http.useGlobalFilters(new InvoiceValidationFilter(db));
   http.useGlobalPipes(
     new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),

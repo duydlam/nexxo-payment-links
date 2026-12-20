@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
+import { registrationWait } from '../payment/payment-admission-pool';
 import { PaymentService } from '../payment/payment.service';
 import { audit, lock, requestKey, saveKey, settings } from '../shared';
 import type { CreateInvoiceDto } from './merchant.dto';
@@ -160,86 +161,95 @@ export class MerchantService {
       throw error;
     }
     await this.payments.refresh(id);
-    const result = await this.db.transaction<{ row: InvoiceRow } | { error: string }>(
-      async (tx) => {
-        await lock(tx, 'intake:' + id);
-        const row = await this.owned(tx, merchantId, id, true);
-        if (row.status === 'cancelled') {
-          await audit(tx, 'INVOICE_CANCEL_RETRY', {
+    const decide = (waited: boolean) =>
+      this.db.transaction<{ row: InvoiceRow } | { error: string } | { wait: number }>(
+        async (tx) => {
+          await lock(tx, 'intake:' + id);
+          const row = await this.owned(tx, merchantId, id, true);
+          if (row.status === 'cancelled') {
+            await audit(tx, 'INVOICE_CANCEL_RETRY', {
+              merchantId,
+              invoiceId: id,
+              details: {
+                actor: 'merchant',
+                before: row.status,
+                after: row.status,
+                amount: row.amount,
+                currency: row.currency,
+              },
+            });
+            return { row };
+          }
+          if (row.status !== 'unpaid') {
+            const reason = {
+              paid: 'Invoice đã thanh toán',
+              pending: 'Invoice đang xử lý',
+              expired: 'Invoice đã hết hạn',
+            }[row.status];
+            await audit(tx, 'INVOICE_CANCEL_REJECTED', {
+              merchantId,
+              invoiceId: id,
+              reason,
+              details: {
+                actor: 'merchant',
+                before: row.status,
+                after: row.status,
+                amount: row.amount,
+                currency: row.currency,
+              },
+            });
+            return { error: reason };
+          }
+          // Expiration is checked under the same intake and invoice locks used by payment.
+          const [{ now }] = await tx.query('SELECT clock_timestamp() AS now');
+          const expired = now >= row.expires_at;
+          // Expiry may have been reached since refresh. Give in-flight requests
+          // the same registration window without holding the intake lock.
+          const wait = registrationWait(row.expires_at, now);
+          if (expired && !waited && wait > 0) return { wait };
+          const status = expired ? 'expired' : 'cancelled';
+          const rows: InvoiceRow[] = await tx.query(
+            `WITH changed AS (UPDATE invoices SET status=$2 WHERE id=$1 RETURNING ${columns}) SELECT * FROM changed`,
+            [id, status],
+          );
+          await audit(tx, expired ? 'INVOICE_EXPIRED' : 'INVOICE_CANCELLED', {
             merchantId,
             invoiceId: id,
+            reason: expired ? 'link_expired' : undefined,
             details: {
-              actor: 'merchant',
-              before: row.status,
-              after: row.status,
-              amount: row.amount,
-              currency: row.currency,
-            },
-          });
-          return { row };
-        }
-        if (row.status !== 'unpaid') {
-          const reason = {
-            paid: 'Invoice đã thanh toán',
-            pending: 'Invoice đang xử lý',
-            expired: 'Invoice đã hết hạn',
-          }[row.status];
-          await audit(tx, 'INVOICE_CANCEL_REJECTED', {
-            merchantId,
-            invoiceId: id,
-            reason,
-            details: {
-              actor: 'merchant',
-              before: row.status,
-              after: row.status,
-              amount: row.amount,
-              currency: row.currency,
-            },
-          });
-          return { error: reason };
-        }
-        // Expiration is checked under the same intake and invoice locks used by payment.
-        const [{ expired }]: { expired: boolean }[] = await tx.query(
-          'SELECT expires_at <= clock_timestamp() AS expired FROM invoices WHERE id=$1',
-          [id],
-        );
-        const status = expired ? 'expired' : 'cancelled';
-        const rows: InvoiceRow[] = await tx.query(
-          `WITH changed AS (UPDATE invoices SET status=$2 WHERE id=$1 RETURNING ${columns}) SELECT * FROM changed`,
-          [id, status],
-        );
-        await audit(tx, expired ? 'INVOICE_EXPIRED' : 'INVOICE_CANCELLED', {
-          merchantId,
-          invoiceId: id,
-          reason: expired ? 'link_expired' : undefined,
-          details: {
-            actor: expired ? 'system' : 'merchant',
-            before: 'unpaid',
-            after: status,
-            amount: row.amount,
-            currency: row.currency,
-          },
-        });
-        if (expired) {
-          await audit(tx, 'INVOICE_CANCEL_REJECTED', {
-            merchantId,
-            invoiceId: id,
-            reason: 'Invoice đã hết hạn',
-            details: {
-              actor: 'merchant',
-              before: status,
+              actor: expired ? 'system' : 'merchant',
+              before: 'unpaid',
               after: status,
               amount: row.amount,
               currency: row.currency,
             },
           });
-          return { error: 'Invoice đã hết hạn' };
-        }
-        return { row: rows[0] };
-      },
-    );
-    if ('error' in result) throw new ConflictException(result.error);
-    return invoiceView(result.row);
+          if (expired) {
+            await audit(tx, 'INVOICE_CANCEL_REJECTED', {
+              merchantId,
+              invoiceId: id,
+              reason: 'Invoice đã hết hạn',
+              details: {
+                actor: 'merchant',
+                before: status,
+                after: status,
+                amount: row.amount,
+                currency: row.currency,
+              },
+            });
+            return { error: 'Invoice đã hết hạn' };
+          }
+          return { row: rows[0] };
+        },
+      );
+    let waited = false;
+    for (;;) {
+      const result = await decide(waited);
+      if ('error' in result) throw new ConflictException(result.error);
+      if ('row' in result) return invoiceView(result.row);
+      await new Promise((resolve) => setTimeout(resolve, result.wait));
+      waited = true;
+    }
   }
 
   async publicInvoice(token: string) {

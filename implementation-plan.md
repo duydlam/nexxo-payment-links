@@ -2,7 +2,7 @@
 
 # Payment Links — Kế hoạch triển khai
 
-**Trạng thái** — Đã kiểm tra local đến T28. [Báo cáo và ảnh Chrome](docs/ACCEPTANCE.md#chrome-review-of-this-branch) tách kiểm thử UI, HTTP và integration. SHA và CI được ghi tại PR. T29 và T30 của bản này chờ quyền merge, triển khai và kiểm tra production. [Proof production PR #2](https://github.com/duydlam/nexxo-payment-links/pull/2#issuecomment-7869964753) chỉ áp dụng cho 24792de. [Requirements](requirements.md) quy định 45 tiêu chí. [Solution](solution.md) mô tả thiết kế và giới hạn.
+**Trạng thái phát hành** — T27–T28 ghi nhận [kiểm thử local và ảnh Chrome](docs/ACCEPTANCE.md#chrome-review-of-this-branch) của PR #3 tại `4bad92a`. T29–T30 đã hoàn tất trên [bản phát hành `9fc7547`](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435). Các thay đổi sau đó có [kết quả local riêng](docs/ACCEPTANCE.md#local-boundary-review). Mỗi lần phát hành mới phải kiểm tra lại T27–T30 theo SHA tương ứng. [Requirements](requirements.md) quy định 45 tiêu chí. [Solution](solution.md) mô tả thiết kế và giới hạn.
 
 Mục tiêu đầu tiên là merchant tạo invoice, chia sẻ link, người trả chọn **Charge Fail**, thử lại bằng **Charge Success** và cả hai bấm **Làm mới** để thấy `paid`. Trước khi bàn giao phải chứng minh luồng này vẫn đúng khi mất phản hồi, có yêu cầu đồng thời hoặc worker dừng giữa chừng.
 
@@ -122,10 +122,10 @@ Các nhánh dưới đây có thể bắt đầu ngay khi task tiền nhiệm đ
   - [x] **Người trả.** Mở link trực tiếp trong cửa sổ ẩn danh. Kiểm tra link sai, invoice 0 và các trạng thái cuối. Thử cả hai nút charge trên 8 cặp phương thức và loại tiền. Kiểm tra trạng thái `pending` và làm mới thủ công. Sau thất bại, mở lại link trước khi thử lại trên cùng link theo AC-08. Thử riêng đóng tab khi còn `pending`.
   - [x] **Mất phản hồi.** Thử gửi lại sau mất mạng, đối chiếu các ca 5xx và timeout với kiểm thử BE. Kiểm tra cả tạo invoice và thanh toán trên Chrome theo AC-18 và AC-19, không tự gửi lại. Với AC-39, kiểm tra lúc B đang xử lý và sau khi B thành công, tab A chỉ hiện `paid` sau khi B trả xong.
   - [x] **Bằng chứng trước khi merge.** Đính kèm ảnh chụp màn hình **hoặc** video trực tiếp vào mô tả hay bình luận của PR. Minh họa luồng tạo và chia sẻ invoice, charge thất bại, thử lại và xác nhận `paid` ở cả hai phía. Ghi kèm SHA đã kiểm tra, môi trường local, mã AC, kết quả thực tế và liên kết đến báo cáo CI. Chỉ dùng dữ liệu mô phỏng. Kiểm tra toàn bộ khung hình trước khi đăng để tránh lộ URL thanh toán, thông tin đăng nhập, token, key hoặc dữ liệu nhạy cảm trong DevTools.
-- [ ] **T29 · Lead · Sau T28, khi được phép phát hành.** Kiểm tra CI đạt, các ca local đã đạt và ảnh hoặc video trong PR mở được, đúng phiên bản. Nếu thiếu bằng chứng hoặc có lỗi, dừng trước khi merge. Nếu PR có commit mới, kiểm tra lại trên commit đó và cập nhật bằng chứng trước khi merge.
-  - [ ] Merge PR vào `main`. Đối chiếu SHA trên PR với commit sau merge và lần chạy Actions tương ứng. Release kiểm tra chất lượng trước khi đẩy image riêng tư lên GHCR. Actions gọi script qua SSH để chạy migration trước rollout.
-  - [ ] Xác nhận phiên bản web, API và worker trên K3s. API và worker dùng cùng image, khác Deployment. Nếu migration hoặc readiness lỗi, dừng phát hành và kiểm tra tương thích schema trước khi quay lại phiên bản ổn định.
-- [ ] **T30 · Lead · Sau T29.** Sau khi deploy thành công, dùng Chrome kiểm tra lại luồng chính trên [production](https://nexxo-payment-links.waterbase.io.vn) với dữ liệu mô phỏng. Đăng ký merchant, tạo invoice, sao chép link, mở ở cửa sổ ẩn danh, chọn **Charge Fail**, bấm **Làm mới**, thử lại trên cùng link với **Charge Success** rồi xác nhận cả hai phía thấy `paid` khi làm mới. Ghi kết quả production và phiên bản đã deploy riêng với bằng chứng local trước merge.
+- [x] **T29 · Lead · Sau T28, khi được phép phát hành.** Kiểm tra CI đạt, các ca local đã đạt và ảnh hoặc video trong PR mở được, đúng phiên bản. Nếu thiếu bằng chứng hoặc có lỗi, dừng trước khi merge. Nếu PR có commit mới, kiểm tra lại trên commit đó và cập nhật bằng chứng trước khi merge.
+  - [x] Merge PR vào `main`. Đối chiếu SHA trên PR với commit sau merge và lần chạy Actions tương ứng. Release kiểm tra chất lượng trước khi đẩy image riêng tư lên GHCR. Actions gọi script qua SSH để chạy migration trước rollout.
+  - [x] Xác nhận phiên bản web, API và worker trên K3s. API và worker dùng cùng image, khác Deployment. Nếu migration hoặc readiness lỗi, dừng phát hành và kiểm tra tương thích schema trước khi quay lại phiên bản ổn định.
+- [x] **T30 · Lead · Sau T29.** Sau khi deploy thành công, dùng Chrome kiểm tra lại luồng chính trên [production](https://nexxo-payment-links.waterbase.io.vn) với dữ liệu mô phỏng. Đăng ký merchant, tạo invoice, sao chép link, mở ở cửa sổ ẩn danh, chọn **Charge Fail**, bấm **Làm mới**, thử lại trên cùng link với **Charge Success** rồi xác nhận cả hai phía thấy `paid` khi làm mới. Ghi kết quả production và phiên bản đã deploy riêng với bằng chứng local trước merge.
   - [x] Đối chiếu README, lý do chọn cơ chế xác thực và mật mã, đánh đổi, cải thiện, phần ứng viên can thiệp, giấy phép, link repo, ứng dụng, PR, kết quả kiểm thử và nhật ký agent theo [checklist bàn giao](solution.md#L630).
 
 **Điều kiện hoàn tất** — 45 tiêu chí có bằng chứng truy về phiên bản đã phát hành. Ghi rõ tiêu chí còn lỗi hoặc chưa chạy. Nếu luồng chính trên production lỗi, chưa đánh dấu hoàn tất cho đến khi kiểm tra lại thành công.
@@ -200,6 +200,16 @@ Dùng phản hồi giả lập trong integration tests của T22. Đối chiếu
 
 - [x] **[AC-23](requirements.md#L189) · Lịch sử chuyển trạng thái** — T23, T24, T25, T27 · BE. Chạy các luồng độc lập gồm tạo rồi hủy, hết hạn không có lượt xem, thanh toán thất bại rồi thành công, timeout rồi nhận phản hồi muộn và phục hồi. Đối chiếu từng chuyển trạng thái với đúng một sự kiện có đủ [trường liên quan](requirements.md#L134). Cho transaction nghiệp vụ rollback, kiểm tra không có sự kiện chuyển trạng thái chưa commit. Phản hồi đã lưu riêng vẫn còn. Khi API và worker cùng xử lý, không ghi hai lần thay đổi. T27 tổng hợp sau T24 và T26. UI không hiển thị lịch sử audit.
 - [x] **[AC-44](requirements.md#L225) · Từng retry và từ chối** — T08, T20, T23, T24, T27 · BE. Gửi lại hai lần yêu cầu tạo invoice đã thành công, rồi hai lần lệnh thanh toán đã có attempt. Đếm hai lần retry cho mỗi thao tác, vẫn một invoice và một attempt. Dùng dữ liệu riêng cho từng lý do từ chối gồm đang `pending`, hết hạn, khác payload và thiếu key. Gửi từng trường hợp hai lần. Đếm đúng hai lần từ chối cho mỗi lý do, kể cả khi bị chặn trước transaction nghiệp vụ. Không thêm invoice, attempt, Outbox hoặc charge. Không ghi key, token hoặc URL thanh toán đầy đủ vào audit.
+
+## Kiểm tra bổ sung sau PR #3
+
+Các dòng dưới đây ghi nhận [kết quả local](docs/ACCEPTANCE.md#local-boundary-review) trên nhánh `codex/payment-boundary-audit`. Bằng chứng triển khai của T29 và T30 chỉ áp dụng cho bản `9fc7547`.
+
+- [x] **P1 · T13, T23, AC-32.** [Test tiếp nhận](apps/api/src/payment/payment-admission.integration.spec.ts) giữ body chưa hoàn tất qua hạn, kiểm tra worker chờ và xét lại trạng thái. Thử sweep trước khi đăng ký khóa, khi hết chỗ, lúc client đóng và khi hết hạn đọc body.
+- [x] **P2 · T23.** Hai lệnh hợp lệ trước hạn cùng chờ một invoice. Ép rollback riêng A tại PostgreSQL. B tạo đúng một attempt và hai Outbox. Không có sự kiện hết hạn sớm. Gửi lại B sau hạn trả thành công.
+- [x] **P2 · T24, AC-20.** [Hai process độc lập](apps/api/src/payment/worker-crash.integration.spec.ts) với SIGKILL sau charge hoặc sau khi commit receipt. Đếm charge, receipt, sự kiện, kiểm tra claim cũ và thời điểm gốc.
+- [x] **P2 · T06, T17, AC-13, AC-32.** [Test checkout](apps/web/src/app/checkout-time.spec.tsx) và Chrome với đồng hồ lệch hai chiều, qua hạn khi tab mở, giữ pending, thử gửi lại và làm mới thủ công.
+- [x] **P3 · T29–T30, AC-24, AC-45.** Cập nhật tài liệu và liên kết [proof production PR #3](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435), giữ riêng kết quả PR #2.
 
 ## Đối chiếu nghiệm thu
 

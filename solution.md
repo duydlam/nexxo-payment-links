@@ -2,7 +2,7 @@
 
 # Payment Links — Brainstorm hướng giải quyết
 
-**Bản thảo để thảo luận.** Các lựa chọn về module, lưu trữ, giao tiếp và kiểm thử dưới đây là đề xuất. [Requirements](requirements.md) là căn cứ nghiệm thu.
+**Thiết kế và quyết định triển khai.** Mục cuối ghi nhận các kiểm chứng theo phiên bản. [Requirements](requirements.md) là căn cứ nghiệm thu.
 
 ## 1. Đi từ một tình huống dễ xử lý sai
 
@@ -532,9 +532,9 @@ API và worker gọi chung business service. Trong một transaction, khóa invo
 
 **API dừng trước khi tạo xong attempt ([AC-32](requirements.md#L208)).** Khi phục hồi, API hoặc worker kiểm tra kết quả transaction tạo attempt. Nếu đã xác nhận rollback và chưa có attempt, ngừng chờ A và không tự chạy lại A. Khi link đã hết hạn, nếu invoice vẫn `unpaid` và không còn yêu cầu hợp lệ nào khác nhận trước hạn đang xử lý, chuyển sang `expired` và ghi một sự kiện hết hạn. Nếu đã xác nhận rollback và người trả bấm **Thử gửi lại** sau hạn, từ chối và ghi audit kèm lý do dù dùng đúng key và payload của A. Lần gửi lại không được dùng thời điểm tiếp nhận ban đầu để bắt đầu thanh toán.
 
-**Kiểm chứng dự kiến.** Với mốc giờ trong bảng, dừng API sau khi nhận A và xác nhận transaction rollback. Sau hạn, cho worker và API cùng kiểm tra. Đối chiếu một sự kiện hết hạn, không có attempt, Outbox thanh toán hay lần charge nào cho A. Thử lại với API dừng sau commit nhưng trước khi trả phản hồi. Gửi lại cùng key và payload sau hạn phải trả đúng attempt đã tạo theo [AC-19](requirements.md#L185).
+**Kiểm chứng.** [Integration tests](apps/api/src/payment/payment-admission.integration.spec.ts) dùng HTTP thật, hai pool độc lập và truy vấn PostgreSQL để quan sát khóa. Test giữ lại phần cuối body, ngắt client hoặc ép rollback khi insert attempt A. Lệnh B vẫn nhận được quyền xử lý nếu đến trước hạn. Gửi lại sau hạn với cùng key của B trả về attempt đã tạo.
 
-**Điểm cần kiểm chứng khi thiết kế chi tiết.** Việc ghi nhận phải đồng bộ được với bên xét hết hạn ngay cả khi transaction tạo attempt chưa commit. Chỉ lưu thời điểm trong bộ nhớ của một API hoặc chỉ đọc các attempt đã commit có thể bỏ sót yêu cầu đang chờ khóa.
+**Khoảng chờ trước khi lấy khóa.** Middleware ghi mốc nhận khi Nest nhận header. Trong tối đa 250 ms tiếp theo, request đủ điều kiện có thể đăng ký khóa chia sẻ. Khi vừa hết hạn, API và worker nhả khóa độc quyền, chờ phần còn lại của khoảng đăng ký rồi khóa lại và đọc trạng thái mới nhất. Không lệnh mới nào nhận từ đúng giờ hết hạn được hưởng thêm 250 ms. [Kiểm thử](apps/api/src/payment/payment-admission.integration.spec.ts) cho worker xét hết hạn trong lúc đăng ký chưa bắt đầu.
 
 ### Quy tắc thời gian
 
@@ -629,17 +629,17 @@ Với khung 3–4 giờ, phần rủi ro nhất là phối hợp request đồng
 
 ### Checklist kiểm chứng trước khi bàn giao
 
-Các bước dưới đây cụ thể hóa [yêu cầu bàn giao](requirements.md#23-nền-tảng-bảo-mật-và-bàn-giao). Chỉ đánh dấu sau khi có bằng chứng cho phiên bản nộp.
+Các bước dưới đây cụ thể hóa [yêu cầu bàn giao](requirements.md#23-nền-tảng-bảo-mật-và-bàn-giao). Các dấu kiểm phát hành áp dụng cho [PR #3, bản `9fc7547`](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435). Các thay đổi sau PR #3 chỉ có bằng chứng local cho tới khi phát hành lại.
 
 - [x] Từ bản sao sạch của repository, chạy một lệnh theo README. Xác nhận migration hoàn tất, PostgreSQL, Redis, API, worker và web hoạt động. Tạo invoice và kiểm tra worker xử lý thanh toán khi đóng tab.
-- [ ] Đối chiếu commit trên `main` với lần chạy GitHub Actions. Kiểm tra format, lint và tests thành công trước khi đẩy image lên GHCR riêng tư. Xác nhận K3s chạy đúng phiên bản web, API và worker, trong đó API và worker dùng cùng image.
-- [ ] Trên bản công khai, tự đăng ký merchant, tạo invoice, sao chép link và mở ở cửa sổ ẩn danh. Chọn **Charge Fail**, bấm **Làm mới**, thử lại khi link còn hạn với **Charge Success**. Xác nhận cả hai phía thấy `paid` sau khi làm mới.
+- [x] Đối chiếu commit trên `main` với lần chạy GitHub Actions. Kiểm tra format, lint và tests thành công trước khi đẩy image lên GHCR riêng tư. Xác nhận K3s chạy đúng phiên bản web, API và worker, trong đó API và worker dùng cùng image.
+- [x] Trên bản công khai, tự đăng ký merchant, tạo invoice, sao chép link và mở ở cửa sổ ẩn danh. Chọn **Charge Fail**, bấm **Làm mới**, thử lại khi link còn hạn với **Charge Success**. Xác nhận cả hai phía thấy `paid` sau khi làm mới.
 - [x] Đính kèm kết quả kiểm thử về tiền, gửi lại yêu cầu, phân quyền và audit. Ảnh chụp chỉ dùng dữ liệu mô phỏng và không để lộ thông tin xác thực. Đối chiếu các thay đổi của agent với kết quả kiểm thử và ghi rõ phần ứng viên đã kiểm tra hoặc điều chỉnh.
 - [x] Kiểm tra repository công khai, giấy phép mã nguồn mở, fingerprint, dấu nhận diện commit và `agent-log/`. README nêu phạm vi, cách chạy, lý do chọn cơ chế xác thực và mật mã, đánh đổi, hạn chế và hướng cải thiện. Xác minh các đường dẫn đến repository, ứng dụng và bằng chứng kiểm thử.
 
 ### Đối chiếu triển khai trước khi bàn giao
 
-- API ghi thời điểm đến ở HTTP middleware trước khi phân tích body. Mỗi replica API mở riêng bốn kết nối PostgreSQL cho transaction tiếp nhận payment. Khi tất cả đang bận, API trả HTTP 503 trước khi nhận lệnh nghiệp vụ. Người trả chủ động gửi lại với key và payload cũ. Worker, migration và seed không mở thêm pool này.
-- Khóa dùng chung theo invoice trong transaction tiếp nhận khiến tác vụ hết hạn chờ kết quả commit hoặc rollback. Hạn của attempt tính theo thời điểm tạo attempt. Đồng bộ đồng hồ giữa API và PostgreSQL là cần thiết. Trước khi có khóa, chẳng hạn khi body chưa đến đủ, phía khác vẫn có thể hoàn tất chuyển trạng thái. Hệ thống không đảo ngược trạng thái cuối.
+- [Middleware](apps/api/src/payment/payment-admission.middleware.ts) đăng ký theo link trước khi Nest đọc JSON. Mỗi API dành bốn kết nối PostgreSQL. Hết chỗ hoặc vượt 250 ms để đăng ký thì trả 503. Body chưa hoàn tất sau 5 giây giữ chỗ thì trả 408. Khi lỗi kết nối, 408 hoặc 503, người trả có thể bấm **Thử gửi lại** với key và payload gốc. Không ghi nhận attempt cho lượt chưa qua bước này.
+- [Transaction tiếp nhận](apps/api/src/payment/payment-admission-pool.ts) giữ khóa chia sẻ theo invoice qua validation đến khi commit hoặc rollback. Nếu client rời đi trước khi xử lý, middleware giải phóng chỗ. Khi service bắt đầu, kết nối HTTP bị đóng vẫn cho phép transaction hoàn tất. Worker và lệnh hủy xét lại hạn dưới khóa độc quyền. Đồng hồ API và PostgreSQL cần đồng bộ. Mốc nhận bắt đầu ở backend, sau mọi bước đệm của proxy.
 - Khi chuyển Outbox từ FAILED sang RECOVERED, transaction ghi thêm OUTBOX_RECOVERED với thời điểm, nguồn, mã Outbox, loại việc, trạng thái, lỗi và lượt xử lý. Quyền ghi lease được kiểm tra sau khi khóa dòng. Mỗi lần phục hồi có claim riêng để chặn kết quả cũ.
-- [Bằng chứng kiểm thử](docs/ACCEPTANCE.md) tách bản đã phát hành và phiên bản đang được kiểm tra trong PR.
+- [Checkout](apps/web/src/app/checkout.tsx) lấy thời gian máy chủ từ header `X-Server-Time` lúc trả kết quả và tính thời gian trôi qua bằng `performance.now()`. Bộ hẹn giờ cục bộ chỉ áp dụng cho `unpaid`. Khi quay lại tab hoặc bấm thanh toán mới, FE kiểm tra lại hạn. Không tự gọi API. Thiếu mẫu giờ hợp lệ thì giữ trạng thái backend cho tới khi có phản hồi mới. [Bằng chứng](docs/ACCEPTANCE.md#local-boundary-review) tách kiểm thử local khỏi production.

@@ -8,7 +8,7 @@ import test from 'node:test';
 // and public capability URLs out of assertion messages and CI output.
 const origin = 'http://127.0.0.1:' + Number(process.env.HTTP_TEST_PORT ?? 3000) + '/api';
 async function request(path, { body, bearer, key, status = body ? 201 : 200 } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = { 'Content-Type': 'application/json', Origin: 'http://localhost:4200' };
   if (bearer) headers.Authorization = 'Bearer ' + bearer;
   if (key) headers['Idempotency-Key'] = key;
   const res = await fetch(origin + path, {
@@ -17,7 +17,18 @@ async function request(path, { body, bearer, key, status = body ? 201 : 200 } = 
     body: JSON.stringify(body),
   });
   assert.equal(res.status, status);
+  if (res.ok && path.startsWith('/public/')) {
+    assert.match(res.headers.get('access-control-expose-headers') ?? '', /\bx-server-time\b/i);
+    checkClock(res);
+  }
   return res.json();
+}
+
+function checkClock(response) {
+  const sample = response.headers.get('x-server-time');
+  assert.match(sample ?? '', /^\d{13}$/);
+  assert.ok(Math.abs(Number(sample) - Date.now()) < 5000, 'expected a fresh server clock');
+  assert.equal(response.headers.get('cache-control'), 'no-store');
 }
 async function result(url, reference) {
   for (let i = 0; i < 32; i++) {
@@ -132,6 +143,7 @@ test('Nginx routes malformed payment links to the same React shell as valid link
   const base = 'http://127.0.0.1:' + Number(process.env.HTTP_WEB_PORT ?? 4200);
   const health = await fetch(base + '/api/health');
   assert.equal(health.status, 200);
+  checkClock(health);
   assert.equal((await health.json()).status, 'ok');
   const root = await fetch(base);
   assert.equal(root.status, 200);
