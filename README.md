@@ -53,7 +53,7 @@ The requested localStorage bearer token is readable by scripts running in the pa
 
 Four dedicated database connections per API replica bound concurrent admissions. A full pool or registration exceeding 250 ms returns HTTP 503. A reserved request with an unfinished body times out after five seconds with HTTP 408. The payer can manually resend the original command with its original key. Keep API and database clocks synchronized.
 
-The checkout uses the API response header `X-Server-Time` and elapsed browser time. An idle unpaid link loses its charge buttons at the estimated deadline. The API makes the final decision. Pending payments continue through expiry and the payer refreshes manually.
+The checkout uses the API response header `X-Server-Time` and elapsed browser time. An idle unpaid link loses its charge buttons at the estimated deadline. The API makes the final decision. After a suspected clock pause, an unpaid checkout checks the server once before allowing a new charge. If offline, use **Làm mới trạng thái** after reconnecting. Pending payments continue through expiry and the payer refreshes manually. See the [Chrome experiment](docs/ACCEPTANCE.md#checkout-after-a-suspended-tab).
 
 ## Configuration
 

@@ -68,6 +68,100 @@ describe('checkout expiry', () => {
     },
   );
 
+  it.each(['visibilitychange', 'resume', 'pageshow', 'focus', 'click'])(
+    'rechecks server time once on %s after the monotonic clock stopped',
+    async (event) => {
+      const get = vi
+        .spyOn(publicApi, 'get')
+        .mockResolvedValueOnce(response(invoice))
+        .mockResolvedValueOnce(response({ ...invoice, status: 'expired' }, serverTime + 12_000));
+      const post = vi.spyOn(publicApi, 'post');
+      await openCheckout();
+      vi.setSystemTime(Date.now() + 12_000);
+      await act(async () => {
+        if (event === 'click')
+          fireEvent.click(screen.getByRole('button', { name: 'Charge Success' }));
+        else {
+          const target = ['resume', 'visibilitychange'].includes(event) ? document : window;
+          target.dispatchEvent(new Event(event));
+          target.dispatchEvent(new Event(event));
+        }
+      });
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Link đã hết hạn')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Charge Fail' })).toBeNull();
+      expect(post).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rebases an early wake on the server clock even if the device clock jumped a day', async () => {
+    const get = vi
+      .spyOn(publicApi, 'get')
+      .mockResolvedValueOnce(response(invoice))
+      .mockResolvedValueOnce(response(invoice, serverTime + 8_000));
+    await openCheckout();
+    vi.setSystemTime(Date.now() + 86_400_000);
+    await act(async () => {
+      window.dispatchEvent(new Event('pageshow'));
+    });
+    advance(1_999);
+    expect(screen.getByRole('button', { name: 'Charge Success' })).toBeTruthy();
+    advance(1);
+    expect(screen.getByText('Link đã hết hạn')).toBeTruthy();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('blocks new charges if wake validation fails until the payer refreshes manually', async () => {
+    const get = vi
+      .spyOn(publicApi, 'get')
+      .mockResolvedValueOnce(response(invoice))
+      .mockRejectedValueOnce(new AxiosError('offline', 'ERR_NETWORK'))
+      .mockResolvedValueOnce(response({ ...invoice, status: 'paid' }));
+    await openCheckout();
+    vi.setSystemTime(Date.now() + 13_000);
+    await act(async () => {
+      document.dispatchEvent(new Event('resume'));
+    });
+    expect(screen.queryByRole('button', { name: 'Charge Success' })).toBeNull();
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(get).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Làm mới trạng thái' }));
+    });
+    expect(screen.getByText('Đã thanh toán')).toBeTruthy();
+  });
+
+  it('does not revalidate ordinary backgrounding or send a charge during a wake check', async () => {
+    let finish!: () => void;
+    const get = vi
+      .spyOn(publicApi, 'get')
+      .mockResolvedValueOnce(response(invoice))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(response({ ...invoice, status: 'cancelled' }));
+          }),
+      );
+    const post = vi.spyOn(publicApi, 'post');
+    await openCheckout();
+    advance(2_000);
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(get).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 12_000);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(get).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue('visible');
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    fireEvent.click(screen.getByRole('button', { name: 'Charge Success' }));
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(post).not.toHaveBeenCalled();
+    expect(get).toHaveBeenCalledTimes(2);
+    await act(async () => finish());
+    expect(screen.getByText('Link đã hủy')).toBeTruthy();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('ignores wall-clock changes after loading', async () => {
     vi.spyOn(publicApi, 'get').mockResolvedValue(response(invoice));
     await openCheckout();
@@ -118,6 +212,8 @@ describe('checkout expiry', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Charge Success' }));
     });
+    vi.setSystemTime(Date.now() + 12_000);
+    act(() => document.dispatchEvent(new Event('resume')));
     advance(20_000);
     expect(screen.getByText('Đang xử lý')).toBeTruthy();
     expect(screen.queryByText('Link đã hết hạn')).toBeNull();
@@ -144,6 +240,8 @@ describe('checkout expiry', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Charge Fail' }));
     });
+    vi.setSystemTime(Date.now() + 12_000);
+    act(() => window.dispatchEvent(new Event('pageshow')));
     advance(15_000);
     expect(screen.getByRole('button', { name: 'Thử gửi lại' })).toBeTruthy();
     await act(async () => {

@@ -4,6 +4,28 @@
 
 Local and released evidence for the [45 acceptance criteria](../requirements.md#L151). The checkout is simulated. All amounts, identities and references in the screenshots are test data. The [implementation checklist](../implementation-plan.md) keeps the PR, deployment and production review separate.
 
+## Checkout after a suspended tab
+
+Production PR #4 showed stale charge controls in Chrome's accessibility tree after the tab returned. The server had expired the invoice. That session had no clock telemetry and the capture surface stalled. The following local experiment isolates a reproducible failure mode without attributing every production symptom to it.
+
+Chrome 159.0.8154.108 ran headless through DevTools against a local Docker stack with `PAYMENT_LINK_TTL_MS=6500`. Two contexts loaded the same invoice with fixed device offsets of +24 h and −24 h. Both received `Page.setWebLifecycleState` frozen and then active after the deadline. Chrome emitted visibilitychange, freeze and resume. For the second context only, the test held `performance.now()` at its pre-freeze value to simulate a clock that stops during sleep. A separate request verified the API status. These were controlled browser simulations, not an OS sleep test.
+
+| Case                      | Wall elapsed | Monotonic elapsed | Checkout | Public GET / POST |
+| ------------------------- | -----------: | ----------------: | -------- | ----------------- |
+| Original, ordinary freeze |      7697 ms |           7697 ms | expired  | 1 / 0             |
+| Original, paused clock    |      7698 ms |              0 ms | unpaid   | 1 / 0             |
+| Fixed, ordinary freeze    |      7578 ms |           7578 ms | expired  | 1 / 0             |
+| Fixed, paused clock       |      7580 ms |              0 ms | expired  | 2 / 0             |
+
+The old timer, focus handler and click guard all read the same stalled clock. Repeating that calculation could leave payment enabled. [Checkout](../apps/web/src/app/checkout.tsx) now compares elapsed times, so a constant device offset cancels out. If the wall clock advances over one second more than the monotonic clock, a return event or a new charge click can trigger one invoice read. The tolerance avoids requests for small differences between clock samples. The server decides the status and supplies a new clock sample. A click triggering validation never submits a charge. Pending and uncertain attempts keep their existing manual controls.
+
+- Original [before freeze](../evidence/checkout-resume/01-original-open.png) and [after expiry](../evidence/checkout-resume/02-original-stale.png) show the same unpaid view.
+- Fixed [before freeze](../evidence/checkout-resume/03-before-freeze.png) and [after expiry](../evidence/checkout-resume/04-resumed.png) show the charge controls removed without manual refresh.
+- [Offline on return](../evidence/checkout-resume/05-offline.png) blocks new charges until [manual refresh](../evidence/checkout-resume/06-reconnected.png). Three GETs including the failed request, zero POSTs.
+- An [early wake](../evidence/checkout-resume/07-still-valid.png) retained the original deadline and expired without polling. [Pending after expiry](../evidence/checkout-resume/08-pending.png) stayed pending until the payer [refreshed to see paid](../evidence/checkout-resume/09-paid.png). Two GETs and one POST in total for that payment.
+
+[Timing suite](../apps/web/src/app/checkout-time.spec.tsx) passed 18 tests, including eight new cases. Seven new tests were run against the original code and failed before the fix. Run `pnpm test:coverage` with the disposable integration services. The local run passed 142 API tests and 67 web tests. Checkout coverage was 95.62% statements, 88.63% branches, 95.65% functions and 96.92% lines. Both Docker HTTP tests passed after restoring the default TTL.
+
 ## Released baseline
 
 [Production 9fc7547 · PR #3](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435) passed [main CI](https://github.com/duydlam/nexxo-payment-links/actions/runs/50584003379) and [release](https://github.com/duydlam/nexxo-payment-links/actions/runs/50584003414). The migration completed and all three pods ran the expected image versions with zero restarts. Chrome desktop covered a new merchant, link sharing, a failed card charge, manual refresh, QR retry and paid status for both parties. The PR includes three payer screenshots and the [27 HTTP checks and cleanup counts](https://github.com/duydlam/nexxo-payment-links/blob/4e41d56602a3598e81823d1fd67f3b23a4e6fada/agent-log/20261220-053417-pr3-production.md). The worker ran one schedule on Redis DB 1 with zero failed jobs. Session revocation was checked through HTTP 401 responses. All nine business tables returned to baseline.
