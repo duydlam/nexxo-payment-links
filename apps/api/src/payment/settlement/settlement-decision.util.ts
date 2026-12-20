@@ -1,8 +1,8 @@
-// nexxo-fp: f73de96c
-import { INVOICE_STATUS } from '../invoice/invoice.constants';
+// nexxo-fp: 1675c8a3
+import { INVOICE_STATUS } from '../../invoice/invoice.constants';
 
-import { ATTEMPT_STATUS, PAYMENT_OUTCOME } from './payment.constants';
-import type { AttemptStatus, InvoiceStatus, PaymentOutcome } from './payment.types';
+import { ATTEMPT_STATUS, PAYMENT_OUTCOME } from '../payment.constants';
+import type { AttemptStatus, InvoiceStatus, PaymentOutcome } from '../payment.types';
 
 export interface SettlementTransition {
   attemptStatus: AttemptStatus;

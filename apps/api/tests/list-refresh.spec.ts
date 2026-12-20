@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { InvoiceCancellationService } from '../src/invoice/invoice-cancellation.service';
 import { InvoiceRepository } from '../src/invoice/invoice.repository';
 import { InvoiceService } from '../src/invoice/invoice.service';
-import { MockProviderService } from '../src/payment/mock-provider.service';
+import { MockProviderService } from '../src/payment/provider/mock-provider.service';
 import { integration, testDb, testPayments } from './testing';
 
 integration('merchant list refresh', () => {

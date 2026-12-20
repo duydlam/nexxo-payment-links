@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { OutboxRepository } from '../../src/outbox/outbox.repository';
 import { PaymentScan } from '../../src/outbox/payment-scan.service';
 import { integration, testDb, testPayments } from '../testing';
-import { MockProviderService } from '../../src/payment/mock-provider.service';
+import { MockProviderService } from '../../src/payment/provider/mock-provider.service';
 import { PaymentService } from '../../src/payment/payment.service';
 
 // Substitute database clock expressions at the query boundary. All locks,

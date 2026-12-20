@@ -1,9 +1,9 @@
-// nexxo-fp: 47df6bfa
+// nexxo-fp: 9236dd16
 import type { EntityManager } from 'typeorm';
 
-import { isPublicToken } from '../invoice/public-token.util';
+import { isPublicToken } from '../../invoice/public-token.util';
 
-import type { InvoiceStatus } from './payment.types';
+import type { InvoiceStatus } from '../payment.types';
 
 export interface AdmittedInvoice {
   id: string;

@@ -10,7 +10,7 @@ Checked the [module boundaries](../README.md#module-ownership) with isolated loc
 
 | Local gate                         | Passed  | Statements | Branches | Functions | Lines  |
 | ---------------------------------- | ------- | ---------- | -------- | --------- | ------ |
-| API including database integration | 167/167 | 87.68%     | 79.27%   | 89.77%    | 90.09% |
+| API including database integration | 171/171 | 87.80%     | 79.10%   | 89.96%    | 90.20% |
 | Web                                | 73/73   | 85.61%     | 81.11%   | 82.31%    | 88.59% |
 
 - Ran Nx lint, typecheck, test and build for both apps without cache, followed by `pnpm test:coverage` and `node --test apps/api/tests/http.mjs` (2/2). Coverage counts include the unit tests.
@@ -23,7 +23,8 @@ Checked the [module boundaries](../README.md#module-ownership) with isolated loc
 
 Compared with `a291226` using the TypeScript AST under `apps/api/src`, excluding specs, the test harness and schema. Measured method and named function bodies including braces. Eight bodies exceeded 40 lines before the follow-up, zero after. The largest service body went from 101 to 37 lines. Explicit loops went from nine to five. These are review observations, not enforced thresholds.
 
-- [Cancellation](../apps/api/src/invoice/invoice-cancellation.service.ts) and [settlement](../apps/api/src/payment/payment-settlement.service.ts) release locks before waiting once for admission. The application rechecks state inside a fresh transaction.
+- [Cancellation](../apps/api/src/invoice/invoice-cancellation.service.ts) and [settlement](../apps/api/src/payment/settlement/payment-settlement.service.ts) release locks before waiting once for admission. The application rechecks state inside a fresh transaction.
+- [Payment job strategy tests](../apps/api/tests/payment/strategy/payment-job-strategy.factory.spec.ts) check timeout handling, receipt rollback, takeover and rejection of unknown job kinds.
 - [Batch tests](../apps/api/tests/persistence/batch.util.spec.ts) cover concurrency, partial batches, invalid limits and failure. Independent refreshes run in groups of four. Recovery, audit writes on one transaction and receipt ordering remain sequential.
 - [Settlement decisions](../apps/api/tests/payment/settlement-decision.util.spec.ts) and [receipt classification](../apps/api/tests/payment/receipt-classification.util.spec.ts) are tested separately from persistence.
 

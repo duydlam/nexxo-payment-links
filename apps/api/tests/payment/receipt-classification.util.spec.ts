@@ -1,6 +1,9 @@
 // nexxo-fp: 381f4161
 import { describe, expect, it } from 'vitest';
-import { classifyReceipts, type ReceiptRow } from '../../src/payment/receipt-classification.util';
+import {
+  classifyReceipts,
+  type ReceiptRow,
+} from '../../src/payment/settlement/receipt-classification.util';
 
 const receipt = (
   sequence: string,

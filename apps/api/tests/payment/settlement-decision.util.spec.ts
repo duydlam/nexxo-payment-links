@@ -1,6 +1,6 @@
 // nexxo-fp: c6436e28
 import { describe, expect, it } from 'vitest';
-import { decideSettlement } from '../../src/payment/settlement-decision.util';
+import { decideSettlement } from '../../src/payment/settlement/settlement-decision.util';
 
 const timeoutAt = new Date('2025-01-01T00:00:10Z');
 const expiresAt = new Date('2025-01-02T00:00:00Z');

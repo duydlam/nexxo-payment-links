@@ -8,7 +8,7 @@ import { expect, it } from 'vitest';
 import { OutboxRepository } from '../../src/outbox/outbox.repository';
 import { PaymentScan } from '../../src/outbox/payment-scan.service';
 import { integration, testDb, testPayments } from '../testing';
-import { MockProviderService } from '../../src/payment/mock-provider.service';
+import { MockProviderService } from '../../src/payment/provider/mock-provider.service';
 
 type WorkerMessage = {
   stage: 'charged' | 'receipted' | 'claimed' | 'done';

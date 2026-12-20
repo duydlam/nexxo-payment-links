@@ -1,11 +1,13 @@
 // nexxo-fp: 3d0f8683
-import { PaymentAdmissionService } from '../src/payment/payment-admission.service';
-import { PaymentSettlementService } from '../src/payment/payment-settlement.service';
+import { PaymentAdmissionService } from '../src/payment/admission/payment-admission.service';
+import { PaymentSettlementService } from '../src/payment/settlement/payment-settlement.service';
 import { PaymentRepository } from '../src/payment/payment.repository';
-import { ProviderDeliveryService } from '../src/payment/provider-delivery.service';
+import { MockProviderResultStrategy } from '../src/payment/strategy/mock-provider-result.strategy';
+import { PaymentTimeoutStrategy } from '../src/payment/strategy/payment-timeout.strategy';
+import { PaymentJobStrategyFactory } from '../src/payment/strategy/payment-job-strategy.factory';
 import { PaymentService } from '../src/payment/payment.service';
-import type { MockProviderService } from '../src/payment/mock-provider.service';
-import type { PaymentAdmissionPool } from '../src/payment/payment-admission-pool';
+import type { MockProviderService } from '../src/payment/provider/mock-provider.service';
+import type { PaymentAdmissionPool } from '../src/payment/admission/payment-admission-pool';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { describe } from 'vitest';
@@ -73,6 +75,9 @@ export function testPayments(
     new PaymentAdmissionService(db, pool),
     new PaymentRepository(db),
     settlement,
-    new ProviderDeliveryService(db, provider, settlement),
+    new PaymentJobStrategyFactory(
+      new MockProviderResultStrategy(db, provider, settlement),
+      new PaymentTimeoutStrategy(settlement),
+    ),
   );
 }

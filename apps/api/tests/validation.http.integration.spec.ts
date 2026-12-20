@@ -15,11 +15,13 @@ import { InvoiceController } from '../src/invoice/invoice.controller';
 import { InvoiceCancellationService } from '../src/invoice/invoice-cancellation.service';
 import { InvoiceRepository } from '../src/invoice/invoice.repository';
 import { InvoiceService } from '../src/invoice/invoice.service';
-import { MockProviderService } from '../src/payment/mock-provider.service';
-import { PaymentAdmissionService } from '../src/payment/payment-admission.service';
-import { PaymentSettlementService } from '../src/payment/payment-settlement.service';
+import { MockProviderService } from '../src/payment/provider/mock-provider.service';
+import { PaymentAdmissionService } from '../src/payment/admission/payment-admission.service';
+import { PaymentSettlementService } from '../src/payment/settlement/payment-settlement.service';
 import { PaymentRepository } from '../src/payment/payment.repository';
-import { ProviderDeliveryService } from '../src/payment/provider-delivery.service';
+import { MockProviderResultStrategy } from '../src/payment/strategy/mock-provider-result.strategy';
+import { PaymentTimeoutStrategy } from '../src/payment/strategy/payment-timeout.strategy';
+import { PaymentJobStrategyFactory } from '../src/payment/strategy/payment-job-strategy.factory';
 import { PaymentController } from '../src/payment/payment.controller';
 import { PaymentService } from '../src/payment/payment.service';
 import { RedisService } from '../src/redis/redis.service';
@@ -65,7 +67,9 @@ integration('validation rejection HTTP audit', () => {
         PaymentAdmissionService,
         PaymentSettlementService,
         PaymentRepository,
-        ProviderDeliveryService,
+        MockProviderResultStrategy,
+        PaymentTimeoutStrategy,
+        PaymentJobStrategyFactory,
         MockProviderService,
         JwtAuthGuard,
       ],

@@ -10,8 +10,8 @@ import { NestFactory } from '@nestjs/core';
 import { DataSource } from 'typeorm';
 import { AppModule } from './app/app.module';
 
-import { PaymentAdmissionPool } from './payment/payment-admission-pool';
-import { paymentAdmissionMiddleware } from './payment/payment-admission.middleware';
+import { PaymentAdmissionPool } from './payment/admission/payment-admission-pool';
+import { paymentAdmissionMiddleware } from './payment/admission/payment-admission.middleware';
 import { migrate } from './schema';
 import { PaymentScheduler } from './outbox/payment-scheduler.service';
 import { settings } from './config/payment-settings';

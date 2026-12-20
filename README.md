@@ -46,6 +46,15 @@ Run `pnpm seed:local:clean` to remove the sample. Both commands can be repeated.
 
 TypeORM repositories use the active transaction's manager for locked work. PostgreSQL-specific operations such as advisory locks, lease checks and conditional writes retain explicit SQL. Migrations own the schema. See the [local regression checks](docs/ACCEPTANCE.md#module-refactor).
 
+### Payment jobs
+
+[PaymentJobStrategyFactory](apps/api/src/payment/strategy/payment-job-strategy.factory.ts) selects one Nest provider per outbox job kind. All four mock methods share the same provider behavior.
+
+- [MockProviderResultStrategy](apps/api/src/payment/strategy/mock-provider-result.strategy.ts) prepares an idempotent charge and commits the receipt before settlement.
+- [PaymentTimeoutStrategy](apps/api/src/payment/strategy/payment-timeout.strategy.ts) asks settlement to check for a timely receipt without issuing a charge.
+
+[Admission](apps/api/src/payment/admission/) owns intake and idempotency. [Settlement](apps/api/src/payment/settlement/) owns status transitions, receipt ordering and recovery for both strategies. A job with an unknown kind fails before either strategy runs.
+
 ## What protects a payment
 
 - **Money.** React converts ordinary decimal strings into minor units using integer arithmetic. Nest validates a digit string, converts through `BigInt` and writes PostgreSQL `BIGINT`. The API round trips strings. USD has two minor digits, VND has none. Extra zeroes are safe. Fractional minor units, negative numbers, exponential notation and overflow are rejected.

@@ -7,7 +7,7 @@ import { redisDatabase } from '../../src/redis/redis-options';
 import { beforeAll, afterAll, expect, it, vi } from 'vitest';
 import type { DataSource } from 'typeorm';
 import { PaymentService } from '../../src/payment/payment.service';
-import { MockProviderService } from '../../src/payment/mock-provider.service';
+import { MockProviderService } from '../../src/payment/provider/mock-provider.service';
 import { integration, testDb, testPayments } from '../testing';
 import { OutboxRepository } from '../../src/outbox/outbox.repository';
 import { startScheduler } from '../../src/outbox/payment-scheduler.service';

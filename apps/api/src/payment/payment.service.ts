@@ -3,13 +3,13 @@ import { BadRequestException, ConflictException, Injectable } from '@nestjs/comm
 
 import { publicLinkNotFound } from '../invoice/public-token.util';
 
-import { PaymentAdmissionService } from './payment-admission.service';
-import type { PaymentAdmission } from './payment-admission.transaction';
-import { PaymentSettlementService } from './payment-settlement.service';
+import { PaymentAdmissionService } from './admission/payment-admission.service';
+import type { PaymentAdmission } from './admission/payment-admission.transaction';
+import { PaymentSettlementService } from './settlement/payment-settlement.service';
 import { PAYMENT_REJECTION, PAYMENT_REJECTION_MESSAGES } from './payment.constants';
 import { PaymentRepository } from './payment.repository';
 import type { PaymentCommand, PaymentJob, PaymentOutcome, PaymentView } from './payment.types';
-import { ProviderDeliveryService } from './provider-delivery.service';
+import { PaymentJobStrategyFactory } from './strategy/payment-job-strategy.factory';
 
 function rejectionError(reason: string): Error {
   const message = PAYMENT_REJECTION_MESSAGES[reason] ?? 'Không thể thanh toán hóa đơn';
@@ -24,7 +24,7 @@ export class PaymentService {
     private readonly admission: PaymentAdmissionService,
     private readonly reads: PaymentRepository,
     private readonly settlement: PaymentSettlementService,
-    private readonly delivery: ProviderDeliveryService,
+    private readonly strategies: PaymentJobStrategyFactory,
   ) {}
   async charge(
     token: string,
@@ -51,7 +51,7 @@ export class PaymentService {
     return this.reads.view(attempt.id);
   }
   handle(job: PaymentJob) {
-    return this.delivery.handle(job);
+    return this.strategies.getStrategy(job.kind).execute(job);
   }
   /** Refreshes an authorized invoice without calling the provider. */
   async refresh(invoiceId: string, source: 'api' | 'sweep' = 'api'): Promise<void> {

@@ -1,7 +1,7 @@
-// nexxo-fp: 976b6b51
+// nexxo-fp: 52f4b409
 import type { EntityManager } from 'typeorm';
 
-import type { PaymentOutcome } from './payment.types';
+import type { PaymentOutcome } from '../payment.types';
 
 // The provider charge commits independently of delivery and is unique per attempt.
 export async function insertCharge(

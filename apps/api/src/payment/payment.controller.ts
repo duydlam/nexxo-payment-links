@@ -2,7 +2,7 @@
 import { Body, Controller, Get, Headers, Param, Post, Req } from '@nestjs/common';
 
 import { ChargeDto } from './dto/charge.dto';
-import type { PaymentRequest } from './payment-admission.middleware';
+import type { PaymentRequest } from './admission/payment-admission.middleware';
 import { PaymentService } from './payment.service';
 import type { PaymentView } from './payment.types';
 

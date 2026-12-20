@@ -1,11 +1,11 @@
-// nexxo-fp: 241e6488
+// nexxo-fp: 412242fd
 import type { EntityManager } from 'typeorm';
 
-import { OUTBOX_KIND, OUTBOX_STATUS } from '../outbox/outbox.constants';
+import { OUTBOX_KIND, OUTBOX_STATUS } from '../../outbox/outbox.constants';
 
-import { PaymentAttemptEntity, PaymentOutboxEntity, PaymentReceiptEntity } from './entities';
-import { ATTEMPT_STATUS } from './payment.constants';
-import type { AttemptStatus, PaymentJob, PaymentOutcome } from './payment.types';
+import { PaymentAttemptEntity, PaymentOutboxEntity, PaymentReceiptEntity } from '../entities';
+import { ATTEMPT_STATUS } from '../payment.constants';
+import type { AttemptStatus, PaymentJob, PaymentOutcome } from '../payment.types';
 
 // Always use the caller's transaction. Receipt, invoice, attempt and job locks
 // must remain on the same connection until the state transition commits.

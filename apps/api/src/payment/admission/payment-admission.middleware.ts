@@ -1,11 +1,11 @@
-// nexxo-fp: 55b6244f
+// nexxo-fp: 9371d9c0
 import { HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DataSource } from 'typeorm';
 
 import type { PaymentAdmissionPool } from './payment-admission-pool';
 import type { PaymentAdmission } from './payment-admission.transaction';
-import { BODY_READ_TIMEOUT_MS } from './payment.constants';
+import { BODY_READ_TIMEOUT_MS } from '../payment.constants';
 import { auditRejectedCharge } from './rejection-audit';
 
 export interface PaymentRequest extends IncomingMessage {

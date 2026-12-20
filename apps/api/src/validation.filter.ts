@@ -10,7 +10,7 @@ import { DataSource } from 'typeorm';
 
 import { AUDIT_EVENT } from './audit/audit.constants';
 import { audit } from './audit/audit.repository';
-import { auditRejectedCharge } from './payment/rejection-audit';
+import { auditRejectedCharge } from './payment/admission/rejection-audit';
 
 interface RequestInfo {
   method: string;

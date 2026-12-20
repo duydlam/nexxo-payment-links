@@ -4,7 +4,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DataSource } from 'typeorm';
-import { MockProviderService } from '../../src/payment/mock-provider.service';
+import { MockProviderService } from '../../src/payment/provider/mock-provider.service';
 import { PaymentService } from '../../src/payment/payment.service';
 import { integration, testDb, testPayments } from '../testing';
 import { CreateInvoiceDto } from '../../src/invoice/dto/create-invoice.dto';

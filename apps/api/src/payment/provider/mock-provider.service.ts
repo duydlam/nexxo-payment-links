@@ -1,9 +1,9 @@
-// nexxo-fp: 8aae282f
+// nexxo-fp: de9ceaf3
 import { Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import { insertCharge, findCharge } from './mock-provider.repository';
-import type { PaymentOutcome } from './payment.types';
+import type { PaymentOutcome } from '../payment.types';
 
 @Injectable()
 export class MockProviderService {

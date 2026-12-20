@@ -3,14 +3,16 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { paymentEntities } from './entities';
-import { MockProviderService } from './mock-provider.service';
-import { PaymentAdmissionPool } from './payment-admission-pool';
-import { PaymentAdmissionService } from './payment-admission.service';
-import { PaymentSettlementService } from './payment-settlement.service';
+import { MockProviderService } from './provider/mock-provider.service';
+import { PaymentAdmissionPool } from './admission/payment-admission-pool';
+import { PaymentAdmissionService } from './admission/payment-admission.service';
+import { PaymentSettlementService } from './settlement/payment-settlement.service';
 import { PaymentController } from './payment.controller';
 import { PaymentRepository } from './payment.repository';
 import { PaymentService } from './payment.service';
-import { ProviderDeliveryService } from './provider-delivery.service';
+import { MockProviderResultStrategy } from './strategy/mock-provider-result.strategy';
+import { PaymentTimeoutStrategy } from './strategy/payment-timeout.strategy';
+import { PaymentJobStrategyFactory } from './strategy/payment-job-strategy.factory';
 
 @Module({
   imports: [TypeOrmModule.forFeature([...paymentEntities])],
@@ -20,7 +22,9 @@ import { ProviderDeliveryService } from './provider-delivery.service';
     PaymentAdmissionService,
     PaymentSettlementService,
     PaymentRepository,
-    ProviderDeliveryService,
+    MockProviderResultStrategy,
+    PaymentTimeoutStrategy,
+    PaymentJobStrategyFactory,
     MockProviderService,
     PaymentAdmissionPool,
   ],

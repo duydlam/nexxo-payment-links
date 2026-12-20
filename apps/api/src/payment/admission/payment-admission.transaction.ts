@@ -1,9 +1,9 @@
-// nexxo-fp: 7fd0af64
+// nexxo-fp: bb882ba3
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { EntityManager, QueryRunner } from 'typeorm';
 
 import type { AdmittedInvoice } from './payment-admission.repository';
-import { ADMISSION_UNAVAILABLE_MESSAGE } from './payment.constants';
+import { ADMISSION_UNAVAILABLE_MESSAGE } from '../payment.constants';
 
 export class PaymentAdmission {
   private state: 'open' | 'running' | 'closed' = 'open';

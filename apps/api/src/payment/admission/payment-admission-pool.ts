@@ -1,8 +1,8 @@
-// nexxo-fp: eab6e565
+// nexxo-fp: 38f21217
 import { Injectable, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
 import { DataSource, type EntityManager, type QueryRunner } from 'typeorm';
 
-import { isPublicToken } from '../invoice/public-token.util';
+import { isPublicToken } from '../../invoice/public-token.util';
 
 import { lockForCharge } from './payment-admission.repository';
 import { PaymentAdmission } from './payment-admission.transaction';
@@ -12,7 +12,7 @@ import {
   ADMISSION_UNAVAILABLE_MESSAGE,
   IDLE_TRANSACTION_TIMEOUT_MS,
   CHARGE_STATEMENT_TIMEOUT_MS,
-} from './payment.constants';
+} from '../payment.constants';
 
 // Allow an HTTP request a short, bounded interval to register with PostgreSQL.
 // Expiry waits out this interval without holding its exclusive intake lock.

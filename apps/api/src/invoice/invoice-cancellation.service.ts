@@ -5,7 +5,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 
 import { AUDIT_EVENT } from '../audit/audit.constants';
 import { audit } from '../audit/audit.repository';
-import { registrationWait } from '../payment/payment-admission-pool';
+import { registrationWait } from '../payment/admission/payment-admission-pool';
 import { PaymentService } from '../payment/payment.service';
 import { databaseTime } from '../persistence/database-time';
 import { lock } from '../persistence/transaction-lock';

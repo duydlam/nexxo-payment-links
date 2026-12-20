@@ -2,7 +2,7 @@
 import { Test } from '@nestjs/testing';
 import { request } from 'node:http';
 import { PaymentController } from '../../src/payment/payment.controller';
-import { paymentAdmissionMiddleware } from '../../src/payment/payment-admission.middleware';
+import { paymentAdmissionMiddleware } from '../../src/payment/admission/payment-admission.middleware';
 import { type INestApplication, ValidationPipe, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
@@ -10,8 +10,8 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { OutboxRepository } from '../../src/outbox/outbox.repository';
 import { PaymentScan } from '../../src/outbox/payment-scan.service';
 import { integration, testDb, testPayments } from '../testing';
-import { MockProviderService } from '../../src/payment/mock-provider.service';
-import { PaymentAdmissionPool } from '../../src/payment/payment-admission-pool';
+import { MockProviderService } from '../../src/payment/provider/mock-provider.service';
+import { PaymentAdmissionPool } from '../../src/payment/admission/payment-admission-pool';
 import { PaymentService } from '../../src/payment/payment.service';
 
 integration('payment admission with independent pools', () => {

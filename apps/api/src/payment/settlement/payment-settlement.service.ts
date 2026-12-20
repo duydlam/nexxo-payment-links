@@ -1,35 +1,26 @@
-// nexxo-fp: c9bd76a3
+// nexxo-fp: c1142c42
 import { Injectable } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DataSource, EntityManager } from 'typeorm';
 
-import { AUDIT_EVENT } from '../audit/audit.constants';
-import { audit } from '../audit/audit.repository';
-import { settings } from '../config/payment-settings';
-import { INVOICE_STATUS } from '../invoice/invoice.constants';
-import { OUTBOX_KIND, OUTBOX_STATUS } from '../outbox/outbox.constants';
-import { databaseTime } from '../persistence/database-time';
-import { lock } from '../persistence/transaction-lock';
+import { AUDIT_EVENT } from '../../audit/audit.constants';
+import { audit } from '../../audit/audit.repository';
+import { settings } from '../../config/payment-settings';
+import { INVOICE_STATUS } from '../../invoice/invoice.constants';
+import { OUTBOX_KIND, OUTBOX_STATUS } from '../../outbox/outbox.constants';
+import { databaseTime } from '../../persistence/database-time';
+import { lock } from '../../persistence/transaction-lock';
 
-import type { PaymentAttemptEntity, PaymentOutboxEntity } from './entities';
-import { registrationWait } from './payment-admission-pool';
-import { ATTEMPT_STATUS } from './payment.constants';
-import { setInvoiceStatus, invoiceById, type InvoiceRow } from './payment.repository';
-import type { PaymentJob, PaymentOutcome } from './payment.types';
+import { registrationWait } from '../admission/payment-admission-pool';
+import { ATTEMPT_STATUS } from '../payment.constants';
+import { setInvoiceStatus, invoiceById, type InvoiceRow } from '../payment.repository';
+import type { PaymentJob, PaymentOutcome } from '../payment.types';
 import { processReceipts } from './receipt-processing';
-import { decideSettlement, type SettlementTransition } from './settlement-decision.util';
+import { decideSettlement } from './settlement-decision.util';
 import * as settlement from './settlement.repository';
 
-type RefreshSource = 'api' | 'sweep';
-type SettlementActor = RefreshSource | 'worker' | 'recovery';
-interface LockedPayment {
-  tx: EntityManager;
-  actor: SettlementActor;
-  invoice: InvoiceRow;
-  attempt: PaymentAttemptEntity;
-  mock: PaymentOutboxEntity;
-  timeout: PaymentOutboxEntity;
-}
+import { applyTransition, recoverOutbox } from './settlement-transition';
+import type { LockedPayment, RefreshSource, SettlementActor } from './settlement.types';
 
 @Injectable()
 export class PaymentSettlementService {
@@ -104,8 +95,8 @@ export class PaymentSettlementService {
   }
 
   /** Settles a claimed worker job after provider receipt persistence. */
-  async settleWorker(attemptId: string, job: PaymentJob): Promise<void> {
-    await this.settle(attemptId, 'worker', job);
+  async settleWorker(job: PaymentJob): Promise<void> {
+    await this.settle(job.attempt_id, 'worker', job);
   }
 
   private async settle(
@@ -185,7 +176,7 @@ export class PaymentSettlementService {
       });
 
       if (!transition) return;
-      await this.applyTransition(payment, transition);
+      await applyTransition(payment, transition);
     }
     // Failed provider jobs with late receipts are left for bounded recovery.
     if (mock.status === OUTBOX_STATUS.FAILED && actor !== 'recovery' && !timely) return;
@@ -193,96 +184,7 @@ export class PaymentSettlementService {
     if (job?.kind === OUTBOX_KIND.MOCK_PROVIDER_RESULT) {
       await settlement.finishOutbox(tx, mock.id, OUTBOX_STATUS.DONE);
     } else if (actor === 'recovery' && mock.status === OUTBOX_STATUS.FAILED && receipts.length) {
-      await this.recoverOutbox(tx, mock.id, invoice, attemptId, actor);
+      await recoverOutbox(tx, mock.id, invoice, attemptId, actor);
     }
-  }
-
-  private async applyTransition(
-    payment: LockedPayment,
-    transition: SettlementTransition,
-  ): Promise<void> {
-    const { tx, attempt, invoice, mock, timeout, actor } = payment;
-    await settlement.finishAttempt(
-      tx,
-      attempt.id,
-      transition.attemptStatus,
-      transition.transactionId,
-    );
-    await setInvoiceStatus(tx, invoice.id, transition.invoiceStatus);
-    const timely = transition.receivedAt !== undefined;
-    const completed = timely ? mock : timeout;
-    if (completed.status === OUTBOX_STATUS.FAILED) {
-      await this.recoverOutbox(tx, completed.id, invoice, attempt.id, actor);
-    } else {
-      await settlement.finishOutbox(tx, completed.id, OUTBOX_STATUS.DONE);
-    }
-    if (timely) await settlement.finishOutbox(tx, timeout.id, OUTBOX_STATUS.SKIPPED);
-    await this.auditTransition(payment, transition);
-    attempt.status = transition.attemptStatus;
-    if (transition.transactionId !== null) attempt.transaction_id = transition.transactionId;
-  }
-
-  private async auditTransition(
-    { tx, invoice, attempt, actor }: LockedPayment,
-    transition: SettlementTransition,
-  ): Promise<void> {
-    const attemptId = attempt.id;
-    await audit(
-      tx,
-      transition.attemptStatus === ATTEMPT_STATUS.SUCCEEDED
-        ? AUDIT_EVENT.PAYMENT_SUCCEEDED
-        : AUDIT_EVENT.PAYMENT_FAILED,
-      {
-        invoiceId: invoice.id,
-        attemptId,
-        merchantId: invoice.merchant_id,
-        reason: transition.reason,
-        details: {
-          actor,
-          before: ATTEMPT_STATUS.PENDING,
-          after: transition.attemptStatus,
-          invoiceBefore: INVOICE_STATUS.PENDING,
-          invoiceAfter: transition.invoiceStatus,
-          method: attempt.method,
-          amount: invoice.amount,
-          currency: invoice.currency,
-          transactionId: transition.transactionId ?? undefined,
-          receivedAt: transition.receivedAt?.toISOString(),
-        },
-      },
-    );
-  }
-  private async recoverOutbox(
-    tx: EntityManager,
-    id: string,
-    invoice: InvoiceRow,
-    attemptId: string,
-    actor: SettlementActor,
-  ): Promise<void> {
-    const row = await settlement.recoverOutbox(tx, id);
-    if (!row) return;
-    await audit(tx, AUDIT_EVENT.OUTBOX_RECOVERED, {
-      invoiceId: invoice.id,
-      attemptId,
-      merchantId: invoice.merchant_id,
-      reason:
-        row.kind === OUTBOX_KIND.PAYMENT_TIMEOUT
-          ? 'timeout_recovered'
-          : 'provider_result_recovered',
-      details: {
-        actor: actor === 'api' ? 'api' : 'worker',
-        source: actor === 'api' ? 'api' : 'worker',
-        recoveredAt: (await databaseTime(tx)).toISOString(),
-        outboxId: id,
-        kind: row.kind,
-        before: OUTBOX_STATUS.FAILED,
-        after: OUTBOX_STATUS.RECOVERED,
-        retries: row.retries,
-        recoveries: row.recoveries,
-        lastError: row.last_error,
-        amount: invoice.amount,
-        currency: invoice.currency,
-      },
-    });
   }
 }

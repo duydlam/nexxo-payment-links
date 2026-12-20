@@ -1,6 +1,6 @@
-// nexxo-fp: 15bd4f98
-import { RECEIPT_REASON, ATTEMPT_STATUS, PAYMENT_OUTCOME } from './payment.constants';
-import type { AttemptStatus, PaymentOutcome } from './payment.types';
+// nexxo-fp: ed3a68b0
+import { RECEIPT_REASON, ATTEMPT_STATUS, PAYMENT_OUTCOME } from '../payment.constants';
+import type { AttemptStatus, PaymentOutcome } from '../payment.types';
 
 export interface ReceiptRow {
   receipt_sequence: string;

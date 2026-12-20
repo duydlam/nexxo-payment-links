@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { lock } from '../../src/persistence/transaction-lock';
 import { settings } from '../../src/config/payment-settings';
 import { integration, testDb, testPayments } from '../testing';
-import { MockProviderService } from '../../src/payment/mock-provider.service';
+import { MockProviderService } from '../../src/payment/provider/mock-provider.service';
 import { PaymentService } from '../../src/payment/payment.service';
 import type { PaymentMethod, PaymentOutcome } from '../../src/payment/payment.types';
 
