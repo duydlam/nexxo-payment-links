@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { lock, settings } from '../shared';
-import { integration, testDb } from '../testing';
+import { integration, testDb, testPayments } from '../testing';
 import { MockProviderService } from './mock-provider.service';
 import { PaymentService } from './payment.service';
 import type { PaymentMethod, PaymentOutcome } from './payment.types';
@@ -16,7 +16,7 @@ integration('Payment flow against PostgreSQL', () => {
   beforeAll(async () => {
     db = await testDb();
     provider = new MockProviderService(db);
-    payments = new PaymentService(db, provider);
+    payments = testPayments(db, provider);
   }, 60000);
 
   afterAll(async () => {

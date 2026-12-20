@@ -1,4 +1,7 @@
 // nexxo-fp: 55b6244f
+import type { DataSource } from 'typeorm';
+import { ServiceUnavailableException } from '@nestjs/common';
+import { auditRejectedCharge } from './rejection-audit';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { PaymentAdmission, PaymentAdmissionPool } from './payment-admission-pool';
 
@@ -9,7 +12,7 @@ export interface PaymentRequest extends IncomingMessage {
   paymentAdmission?: PaymentAdmission;
 }
 
-export function paymentAdmissionMiddleware(pool: PaymentAdmissionPool) {
+export function paymentAdmissionMiddleware(pool: PaymentAdmissionPool, db: DataSource) {
   return (request: PaymentRequest, response: ServerResponse, next: (error?: unknown) => void) => {
     const path = (request.url ?? '').split('?')[0];
     const match = /^\/api\/public\/([^/]+)\/charge\/?$/i.exec(path);
@@ -54,6 +57,7 @@ export function paymentAdmissionMiddleware(pool: PaymentAdmissionPool) {
           timer = setTimeout(() => {
             if (!admission?.isOpen) return;
             close();
+            void auditRejectedCharge(db, token, 'body_timeout');
             response.writeHead(408, { Connection: 'close' });
             response.end();
           }, bodyReadTimeoutMs);
@@ -61,7 +65,11 @@ export function paymentAdmissionMiddleware(pool: PaymentAdmissionPool) {
         }
         next();
       } catch (error) {
-        if (!closed) next(error);
+        if (!closed) {
+          if (error instanceof ServiceUnavailableException)
+            void auditRejectedCharge(db, token, 'admission_unavailable');
+          next(error);
+        }
       }
     })();
   };

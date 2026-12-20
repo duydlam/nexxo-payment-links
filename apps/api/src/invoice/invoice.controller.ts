@@ -1,26 +1,26 @@
-// nexxo-fp: ca955ff0
+// nexxo-fp: 4642d296
 import { Body, Controller, Get, Headers, Param, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import type { RequestIdentity } from '../auth/auth.types';
-import { CreateInvoiceDto } from './merchant.dto';
-import { MerchantService } from './merchant.service';
-import type { Invoice, Reconciliation } from './merchant.types';
+import { CreateInvoiceDto } from './invoice.dto';
+import { InvoiceService } from './invoice.service';
+import type { Invoice } from './invoice.types';
 
 @Controller()
-export class MerchantController {
-  constructor(private readonly merchant: MerchantService) {}
+export class InvoiceController {
+  constructor(private readonly invoices: InvoiceService) {}
 
   @Get('invoices')
   @UseGuards(JwtAuthGuard)
   list(@CurrentUser() user: RequestIdentity): Promise<Invoice[]> {
-    return this.merchant.list(user.sub);
+    return this.invoices.list(user.sub);
   }
 
   @Get('invoices/:id')
   @UseGuards(JwtAuthGuard)
   get(@CurrentUser() user: RequestIdentity, @Param('id') id: string): Promise<Invoice> {
-    return this.merchant.get(user.sub, id);
+    return this.invoices.get(user.sub, id);
   }
 
   @Post('invoices')
@@ -30,23 +30,17 @@ export class MerchantController {
     @Headers('idempotency-key') key: string | undefined,
     @Body() input: CreateInvoiceDto,
   ): Promise<Invoice> {
-    return this.merchant.create(user.sub, key, input);
+    return this.invoices.create(user.sub, key, input);
   }
 
   @Post('invoices/:id/cancel')
   @UseGuards(JwtAuthGuard)
   cancel(@CurrentUser() user: RequestIdentity, @Param('id') id: string): Promise<Invoice> {
-    return this.merchant.cancel(user.sub, id);
+    return this.invoices.cancel(user.sub, id);
   }
 
   @Get('public/:token')
   publicInvoice(@Param('token') token: string) {
-    return this.merchant.publicInvoice(token);
-  }
-
-  @Get('reconciliations')
-  @UseGuards(JwtAuthGuard)
-  reconciliations(@CurrentUser() user: RequestIdentity): Promise<Reconciliation[]> {
-    return this.merchant.reconciliations(user.sub);
+    return this.invoices.publicInvoice(token);
   }
 }

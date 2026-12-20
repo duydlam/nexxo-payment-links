@@ -1,5 +1,9 @@
 // nexxo-fp: 6367a060
-import { type ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import {
+  type ExecutionContext,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RedisService } from '../redis/redis.service';
@@ -33,7 +37,7 @@ describe('JwtAuthGuard', () => {
     expect(getSession).toHaveBeenCalledWith('session-1');
   });
 
-  it.each([undefined, 'Basic token', 'Bearer token extra', 'Bearer'])(
+  it.each([undefined, 'Basic token', 'Bearer token extra', 'Bearer token  extra', 'Bearer'])(
     'rejects malformed authorization %s',
     async (header) => {
       await expect(guard.canActivate(context(header))).rejects.toBeInstanceOf(
@@ -42,6 +46,14 @@ describe('JwtAuthGuard', () => {
       expect(verifyAsync).not.toHaveBeenCalled();
     },
   );
+
+  it('distinguishes a session store outage from revocation', async () => {
+    verifyAsync.mockResolvedValue({ sub: 'merchant-1', sid: 'session-1' });
+    getSession.mockRejectedValue(new Error('unavailable'));
+    const execution = context('bearer  signed-token');
+    await expect(guard.canActivate(execution)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(execution.switchToHttp().getRequest().user).toBeUndefined();
+  });
 
   it('rejects invalid, demo and revoked tokens', async () => {
     verifyAsync.mockRejectedValueOnce(new Error('expired'));

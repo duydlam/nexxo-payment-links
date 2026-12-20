@@ -1,7 +1,17 @@
 // nexxo-fp: b0fbeaa0
+import { PaymentAdmissionService } from './payment/payment-admission.service';
+import { PaymentSettlementService } from './payment/payment-settlement.service';
+import { PaymentRepository } from './payment/payment.repository';
+import { ProviderDeliveryService } from './payment/provider-delivery.service';
+import { PaymentService } from './payment/payment.service';
+import type { MockProviderService } from './payment/mock-provider.service';
+import type { PaymentAdmissionPool } from './payment/payment-admission-pool';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { describe } from 'vitest';
+import { MerchantEntity } from './merchant/entities/merchant.entity';
+import { InvoiceEntity } from './invoice/invoice.entity';
+import { paymentEntities } from './payment/entities';
 import { migrate } from './schema';
 
 export const integration: ReturnType<typeof describe.skipIf> = describe.skipIf(
@@ -39,7 +49,11 @@ export async function testDb(): Promise<DataSource> {
       }
     }
   }
-  const db = await new TestDataSource({ ...connection, database }).initialize();
+  const db = await new TestDataSource({
+    ...connection,
+    database,
+    entities: [MerchantEntity, InvoiceEntity, ...paymentEntities],
+  }).initialize();
   try {
     await migrate(db);
     return db;
@@ -47,4 +61,18 @@ export async function testDb(): Promise<DataSource> {
     await db.destroy();
     throw error;
   }
+}
+
+export function testPayments(
+  db: DataSource,
+  provider: MockProviderService,
+  pool?: PaymentAdmissionPool,
+) {
+  const settlement = new PaymentSettlementService(db);
+  return new PaymentService(
+    new PaymentAdmissionService(db, pool),
+    new PaymentRepository(db),
+    settlement,
+    new ProviderDeliveryService(db, provider, settlement),
+  );
 }

@@ -32,6 +32,20 @@ With the local stack running, run `pnpm seed:local` from the repository root. Si
 
 Run `pnpm seed:local:clean` to remove the sample. Both commands can be repeated. The seed records its own IDs and preserves a sample merchant if you created additional invoices under it. An existing unmarked account is never overwritten. Never reuse the test password. The commands require the development Compose profile, local database name and explicit local seed flag. Startup and migrations do not seed data.
 
+## Module ownership
+
+| Module                                                            | Responsibility                                                                                                                                                                    |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Merchant](apps/api/src/merchant/) and [Auth](apps/api/src/auth/) | Merchant stores account identity. Auth verifies credentials and owns JWT and Redis session lifecycle.                                                                             |
+| [Invoice](apps/api/src/invoice/)                                  | Create, list, read, cancel and scope invoices to the authenticated merchant. Ask Payment to settle outstanding work before returning refreshed state.                             |
+| [Payment](apps/api/src/payment/)                                  | Admit a charge, apply idempotency, record provider receipts, settle attempts and classify reconciliation entries. The public service delegates these steps to separate providers. |
+| [Reconciliation](apps/api/src/reconciliation/)                    | Expose read-only rows scoped to the current merchant. Payment owns the writes.                                                                                                    |
+| [Outbox](apps/api/src/outbox/)                                    | Schedule scans, claim work and manage retries. The worker calls Payment for business transitions.                                                                                 |
+| [Merchant UI](apps/web/src/app/invoices.tsx)                      | Coordinate invoice actions. Dedicated hooks manage filters and merchant-scoped lists, and the create dialog owns presentation.                                                    |
+| [Checkout UI](apps/web/src/app/checkout.tsx)                      | Render public state. The checkout hook owns requests and retries, and the expiry hook handles clock and tab lifecycle events.                                                     |
+
+TypeORM repositories use the active transaction's manager for locked work. PostgreSQL-specific operations such as advisory locks, lease checks and conditional writes retain explicit SQL. Migrations own the schema. See the [local regression checks](docs/ACCEPTANCE.md#module-refactor).
+
 ## What protects a payment
 
 - **Money.** React converts ordinary decimal strings into minor units using integer arithmetic. Nest validates a digit string, converts through `BigInt` and writes PostgreSQL `BIGINT`. The API round trips strings. USD has two minor digits, VND has none. Extra zeroes are safe. Fractional minor units, negative numbers, exponential notation and overflow are rejected.

@@ -1,7 +1,13 @@
 // nexxo-fp: b3246c6e
-import { ArgumentsHost, BadRequestException, Catch, type ExceptionFilter } from '@nestjs/common';
-import type { DataSource } from 'typeorm';
-import { isPublicToken } from './merchant/public-token';
+import {
+  ArgumentsHost,
+  Logger,
+  BadRequestException,
+  Catch,
+  type ExceptionFilter,
+} from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { auditRejectedCharge } from './payment/rejection-audit';
 import { audit } from './shared';
 
 interface RequestInfo {
@@ -27,31 +33,19 @@ export class InvoiceValidationFilter implements ExceptionFilter {
       Array.isArray(result.message)
     ) {
       // Express accepts case differences and a trailing slash on these routes.
-      if (/^\/api\/invoices\/?$/i.test(req.path) && req.user)
-        await audit(this.db.manager, 'INVOICE_CREATE_REJECTED', {
-          merchantId: req.user.sub,
-          reason: 'invalid_payload',
-          details: { actor: 'merchant' },
-        });
+      if (/^\/api\/invoices\/?$/i.test(req.path) && req.user) {
+        try {
+          await audit(this.db.manager, 'INVOICE_CREATE_REJECTED', {
+            merchantId: req.user.sub,
+            reason: 'invalid_payload',
+            details: { actor: 'merchant' },
+          });
+        } catch {
+          Logger.error('Could not record invalid invoice payload', 'InvoiceValidationFilter');
+        }
+      }
       if (/^\/api\/public\/[^/]+\/charge\/?$/i.test(req.path)) {
-        const token = req.params.token;
-        const [invoice] =
-          token && isPublicToken(token)
-            ? await this.db.query(
-                'SELECT id,merchant_id,amount,currency FROM invoices WHERE token=$1',
-                [token],
-              )
-            : [];
-        await audit(this.db.manager, 'PAYMENT_REJECTED', {
-          invoiceId: invoice?.id,
-          merchantId: invoice?.merchant_id,
-          reason: 'invalid_payload',
-          details: {
-            actor: 'payer',
-            amount: invoice?.amount,
-            currency: invoice?.currency,
-          },
-        });
+        await auditRejectedCharge(this.db, req.params.token, 'invalid_payload');
       }
     }
     http.getResponse().status(400).json(result);

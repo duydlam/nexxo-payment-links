@@ -1,5 +1,6 @@
-// nexxo-fp: 4c122420
-import { IsIn, IsString, Matches, MaxLength } from 'class-validator';
+// nexxo-fp: 5387140b
+import { Label } from '../label';
+import { IsIn, IsString, Matches } from 'class-validator';
 
 export class CreateInvoiceDto {
   @IsString()
@@ -9,8 +10,6 @@ export class CreateInvoiceDto {
   @IsIn(['VND', 'USD'])
   currency!: 'VND' | 'USD';
 
-  @IsString()
-  @MaxLength(255)
-  @Matches(/\S/)
+  @Label(255)
   description!: string;
 }

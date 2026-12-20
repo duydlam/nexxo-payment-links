@@ -6,9 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DataSource } from 'typeorm';
 import { MockProviderService } from '../payment/mock-provider.service';
 import { PaymentService } from '../payment/payment.service';
-import { integration, testDb } from '../testing';
-import { CreateInvoiceDto } from './merchant.dto';
-import { MerchantService } from './merchant.service';
+import { integration, testDb, testPayments } from '../testing';
+import { CreateInvoiceDto } from '../invoice/invoice.dto';
+import { InvoiceService } from '../invoice/invoice.service';
+import { InvoiceRepository } from '../invoice/invoice.repository';
+import { ReconciliationRepository } from '../reconciliation/reconciliation.repository';
 import { seed } from './seed';
 
 describe('invoice input validation', () => {
@@ -17,6 +19,8 @@ describe('invoice input validation', () => {
     expect(await validate(plainToInstance(CreateInvoiceDto, valid))).toHaveLength(0);
     for (const invalid of [
       { description: '' },
+      { description: 'x'.repeat(254) + '❤️' },
+      { description: 'abc\0def' },
       { description: '   ' },
       { description: 'x'.repeat(256) },
       { amount: '1.25' },
@@ -35,7 +39,8 @@ describe('invoice input validation', () => {
 integration('merchant invoices and reconciliation', () => {
   let db: DataSource;
   let payments: PaymentService;
-  let merchant: MerchantService;
+  let merchant: InvoiceService;
+  let reads: ReconciliationRepository;
   let a: string;
   let b: string;
   const input = { amount: '100', currency: 'VND' as const, description: 'Invoice' };
@@ -43,8 +48,9 @@ integration('merchant invoices and reconciliation', () => {
 
   beforeAll(async () => {
     db = await testDb();
-    payments = new PaymentService(db, new MockProviderService(db));
-    merchant = new MerchantService(db, payments);
+    payments = testPayments(db, new MockProviderService(db));
+    merchant = new InvoiceService(db, payments, new InvoiceRepository());
+    reads = new ReconciliationRepository(db);
     const rows = await db.query(
       `INSERT INTO merchants(email,display_name,password_hash) VALUES
        ('a@example.test','Merchant A','unused'),('b@example.test','Merchant B','unused') RETURNING id`,
@@ -106,7 +112,7 @@ integration('merchant invoices and reconciliation', () => {
         'Payment link không tồn tại hoặc không hợp lệ',
       );
     }
-    expect(await merchant.reconciliations(b)).toEqual([]);
+    expect(await reads.forMerchant(b)).toEqual([]);
   });
 
   it('preserves exact bigint amounts and creates zero invoices without payment work', async () => {
@@ -196,7 +202,7 @@ integration('merchant invoices and reconciliation', () => {
     await seed(db, false);
     await seed(db, false);
     const [{ id }] = await db.query("SELECT id FROM merchants WHERE email='seed@example.test'");
-    const rows = await merchant.reconciliations(id);
+    const rows = await reads.forMerchant(id);
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => row.reason).sort()).toEqual(
       ['Late Success', 'Potential Duplicate Payment'].sort(),
@@ -215,14 +221,14 @@ integration('merchant invoices and reconciliation', () => {
         ].sort(),
       );
     }
-    expect(await merchant.reconciliations(b)).toEqual([]);
+    expect(await reads.forMerchant(b)).toEqual([]);
     const userInvoice = await merchant.create(id, 'user-created', input);
     await seed(db, true);
     await seed(db, true);
-    expect(await merchant.reconciliations(id)).toEqual([]);
+    expect(await reads.forMerchant(id)).toEqual([]);
     expect((await merchant.get(id, userInvoice.id)).id).toBe(userInvoice.id);
     await seed(db, false);
-    expect(await merchant.reconciliations(id)).toHaveLength(2);
+    expect(await reads.forMerchant(id)).toHaveLength(2);
     await seed(db, true);
     expect((await merchant.get(id, userInvoice.id)).id).toBe(userInvoice.id);
   });

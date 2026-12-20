@@ -1,4 +1,4 @@
-// nexxo-fp: 32fd54ac
+// nexxo-fp: 39345be6
 export interface Invoice {
   id: string;
   token: string;
@@ -32,15 +32,4 @@ export function invoiceView(row: InvoiceRow): Invoice {
     expiresAt: row.expires_at,
     createdAt: row.created_at,
   };
-}
-
-export interface Reconciliation {
-  invoiceId: string;
-  attemptId: string;
-  transactionId: string;
-  amount: string;
-  currency: Invoice['currency'];
-  method: string;
-  reason: 'Late Success' | 'Potential Duplicate Payment';
-  createdAt: Date;
 }

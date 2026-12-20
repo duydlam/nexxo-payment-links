@@ -1,30 +1,31 @@
 // nexxo-fp: f77dd344
 import 'reflect-metadata';
 import { ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DataSource } from 'typeorm';
 import { AppModule } from './app/app.module';
-import { PaymentService } from './payment/payment.service';
+
 import { PaymentAdmissionPool } from './payment/payment-admission-pool';
 import { paymentAdmissionMiddleware } from './payment/payment-admission.middleware';
 import { migrate } from './schema';
-import { PaymentScan, startScheduler } from './scan';
+import { PaymentScheduler } from './outbox/scheduler';
 import { settings } from './shared';
 import { seed } from './merchant/seed';
-import { InvoiceValidationFilter } from './validation.filter';
 
 async function bootstrap(): Promise<void> {
   const mode = process.argv[2] ?? 'api';
   const http = mode === 'api' ? await NestFactory.create(AppModule) : undefined;
   const app = http ?? (await NestFactory.createApplicationContext(AppModule));
   const db = app.get(DataSource);
+  const config = app.get(ConfigService);
   settings();
   if (mode === 'seed' || mode === 'clean') {
     if (
-      process.env.NODE_ENV !== 'development' ||
-      process.env.DB_HOST !== 'postgres' ||
-      process.env.DB_NAME !== 'nexxo_local' ||
-      process.env.LOCAL_SEED !== 'enabled'
+      config.get<string>('NODE_ENV') !== 'development' ||
+      config.get<string>('DB_HOST') !== 'postgres' ||
+      config.get<string>('DB_NAME') !== 'nexxo_local' ||
+      config.get<string>('LOCAL_SEED') !== 'enabled'
     )
       throw new Error('Seed requires local Compose');
     try {
@@ -36,14 +37,8 @@ async function bootstrap(): Promise<void> {
   }
   await migrate(db);
   if (mode === 'worker') {
-    const scan = new PaymentScan(db, app.get(PaymentService));
-    const scheduler = await startScheduler(() => scan.run());
-    const stop = async () => {
-      await scheduler.close();
-      await app.close();
-    };
-    process.once('SIGTERM', stop);
-    process.once('SIGINT', stop);
+    await app.get(PaymentScheduler).start();
+    app.enableShutdownHooks();
     return;
   }
   if (mode === 'migrate') {
@@ -55,16 +50,16 @@ async function bootstrap(): Promise<void> {
   await admission.prepare();
   http.setGlobalPrefix('api');
   http.enableCors({
-    origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:4200',
+    origin: config.get<string>('FRONTEND_ORIGIN') ?? 'http://localhost:4200',
     exposedHeaders: ['X-Server-Time'],
   });
-  http.use(paymentAdmissionMiddleware(admission));
-  http.useGlobalFilters(new InvoiceValidationFilter(db));
+  http.use(paymentAdmissionMiddleware(admission, db));
+
   http.useGlobalPipes(
     new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
   );
   app.enableShutdownHooks();
-  await http.listen(Number(process.env.PORT ?? 3000), '0.0.0.0');
+  await http.listen(Number(config.get<string>('PORT') ?? 3000), '0.0.0.0');
 }
 
 void bootstrap().catch(() => {

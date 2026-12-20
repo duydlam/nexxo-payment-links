@@ -1,33 +1,15 @@
 // nexxo-fp: 57a950d7
 
-import { useCallback, useEffect, useState } from 'react';
+import { useMerchantList } from './use-merchant-list';
 import { Alert, Button } from '@mui/material';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
 import FactCheckOutlined from '@mui/icons-material/FactCheckOutlined';
-import { errorMessage, formatDate, merchantApi, type Reconciliation } from './api';
+import { formatDate, type Reconciliation } from './api';
 import { formatAmount } from './money';
 import { EmptyState } from './ui';
 
 export function Reconciliations() {
-  const [items, setItems] = useState<Reconciliation[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const response = await merchantApi.get<Reconciliation[]>('/reconciliations');
-      setItems(response.data);
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
+  const { items, loading, error, refresh } = useMerchantList<Reconciliation>('/reconciliations');
   return (
     <>
       <div className="page-heading">

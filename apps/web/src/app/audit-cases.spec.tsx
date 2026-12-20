@@ -262,7 +262,7 @@ describe('API and session behavior', () => {
       window.dispatchEvent(new CustomEvent('nexxo:expired', { detail: account.sessionId }));
     });
     await screen.findByRole('heading', { name: 'Đăng nhập' });
-    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(localStorage.getItem(SESSION_KEY) === null).toBe(true);
     expect(getPending(account.merchant.id)?.key).toBe('same-key');
   });
 
@@ -282,4 +282,93 @@ describe('API and session behavior', () => {
     expect(requests).toEqual(['']);
     expect(merchantApi.get).not.toHaveBeenCalled();
   });
+});
+
+it('keeps the new invoice when the initial read finishes after the post-create refresh', async () => {
+  localStorage.setItem(SESSION_KEY, JSON.stringify(account));
+  let finish!: () => void;
+  const slow = new Promise<never>((resolve) => {
+    finish = () => resolve(ok([]));
+  });
+  let reads = 0;
+  vi.mocked(merchantApi.get).mockImplementation(async (url) =>
+    url !== '/invoices' ? ok({}) : ++reads === 1 ? slow : ok([invoice]),
+  );
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: 'Tạo hóa đơn' }));
+  const form = within(screen.getByRole('dialog'));
+  fireEvent.change(form.getByLabelText('Mô tả khoản thu'), {
+    target: { value: invoice.description },
+  });
+  fireEvent.change(form.getByLabelText('Số tiền'), { target: { value: '1250' } });
+  fireEvent.click(form.getByRole('button', { name: 'Tạo hóa đơn' }));
+  await screen.findByText(invoice.description);
+  await act(async () => {
+    finish();
+    await slow;
+  });
+  expect(screen.queryByText(invoice.description)).toBeTruthy();
+});
+
+it('accepts a supplementary character at both text limits', async () => {
+  window.history.replaceState({}, '', '/register');
+  vi.spyOn(publicApi, 'post').mockResolvedValue(ok(account));
+  render(<App />);
+  fireEvent.change(screen.getByLabelText('Tên hiển thị'), {
+    target: { value: 'x'.repeat(99) + '😀' },
+  });
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: account.merchant.email } });
+  fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: '😀'.repeat(128) } });
+  fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Tạo hóa đơn' }));
+  const form = within(screen.getByRole('dialog'));
+  fireEvent.change(form.getByLabelText('Mô tả khoản thu'), {
+    target: { value: 'x'.repeat(254) + '😀' },
+  });
+  fireEvent.change(form.getByLabelText('Số tiền'), { target: { value: '1' } });
+  fireEvent.click(form.getByRole('button', { name: 'Tạo hóa đơn' }));
+  await screen.findByText('Đã tạo hóa đơn.');
+});
+
+it('ignores login responses after leaving the login screen', async () => {
+  let finish!: () => void;
+  const slow = new Promise<never>((resolve) => {
+    finish = () => resolve(ok(account));
+  });
+  vi.spyOn(publicApi, 'post').mockReturnValue(slow);
+  render(<App />);
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: account.merchant.email } });
+  fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'abcdefgh' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+  expect(publicApi.post).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('link', { name: 'Đăng ký' }));
+  await act(async () => {
+    finish();
+    await slow;
+  });
+  expect(localStorage.getItem(SESSION_KEY) === null).toBe(true);
+  expect(window.location.pathname).toBe('/register');
+});
+
+it('preserves the form and sends nothing if the invoice retry key cannot be stored', async () => {
+  localStorage.setItem(SESSION_KEY, JSON.stringify(account));
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Chưa có hóa đơn' });
+  fireEvent.click(screen.getByRole('button', { name: 'Tạo hóa đơn' }));
+  const form = within(screen.getByRole('dialog'));
+  fireEvent.change(form.getByLabelText('Mô tả khoản thu'), {
+    target: { value: invoice.description },
+  });
+  fireEvent.change(form.getByLabelText('Số tiền'), { target: { value: '1250' } });
+  const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('Full', 'QuotaExceededError');
+  });
+  fireEvent.click(form.getByRole('button', { name: 'Tạo hóa đơn' }));
+  await form.findByText(/Không thể lưu yêu cầu/);
+  expect(merchantApi.post).not.toHaveBeenCalled();
+  expect(form.getByDisplayValue('1250')).toBeTruthy();
+  storage.mockRestore();
+  fireEvent.click(form.getByRole('button', { name: 'Tạo hóa đơn' }));
+  await screen.findByText('Đã tạo hóa đơn.');
+  expect(merchantApi.post).toHaveBeenCalledOnce();
 });

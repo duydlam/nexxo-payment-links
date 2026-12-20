@@ -5,10 +5,10 @@ import { once } from 'node:events';
 import { resolve } from 'node:path';
 import type { DataSource } from 'typeorm';
 import { expect, it } from 'vitest';
+import { OutboxRepository } from '../outbox/outbox.repository';
 import { PaymentScan } from '../scan';
-import { integration, testDb } from '../testing';
+import { integration, testDb, testPayments } from '../testing';
 import { MockProviderService } from './mock-provider.service';
-import { PaymentService } from './payment.service';
 
 type WorkerMessage = {
   stage: 'charged' | 'receipted' | 'claimed' | 'done';
@@ -96,7 +96,7 @@ integration('Worker process crashes', () => {
           children.push(child);
           return child;
         };
-        const payments = new PaymentService(db, new MockProviderService(db));
+        const payments = testPayments(db, new MockProviderService(db));
         const token = randomBytes(32).toString('hex');
         const [{ id: invoiceId }] = await db.query(
           `WITH m AS (INSERT INTO merchants(email,display_name,password_hash)
@@ -156,7 +156,7 @@ integration('Worker process crashes', () => {
         expect(claimed.job).toMatchObject({ id: paused.job.id, attempt_id: attemptId });
         expect(claimed.job.claim_id).not.toBe(paused.job.claim_id);
 
-        const scan = new PaymentScan(db, payments);
+        const scan = new PaymentScan(new OutboxRepository(db), payments);
         const ownedByB = await snapshot(db, attemptId);
         await payments.handle(paused.job);
         await scan.fail(paused.job, 'stale worker');

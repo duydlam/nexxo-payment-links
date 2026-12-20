@@ -1,6 +1,7 @@
 // nexxo-fp: 75a274d2
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useMerchantList } from './use-merchant-list';
+import { useState } from 'react';
 import {
   Alert,
   Button,
@@ -13,6 +14,7 @@ import {
   Snackbar,
   TextField,
 } from '@mui/material';
+import { CreateInvoiceDialog } from './create-invoice-dialog';
 import AddRounded from '@mui/icons-material/AddRounded';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
 import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
@@ -26,8 +28,6 @@ import OpenInNewRounded from '@mui/icons-material/OpenInNewRounded';
 import {
   errorMessage,
   formatDate,
-  idempotency,
-  merchantApi,
   newKey,
   paymentUrl,
   readSession,
@@ -37,16 +37,16 @@ import {
   type InvoiceStatus,
   type Session,
 } from './api';
-import { formatAmount, parseAmount, type Currency } from './money';
+import { cancelInvoiceRequest, createInvoiceRequest } from './invoice-api';
+import { formatAmount } from './money';
 import { clearPending, getPending, savePending, type PendingInvoice } from './session';
 import { EmptyState, StatusChip } from './ui';
+import { useInvoiceFilters } from './use-invoice-filters';
 
 const statuses: InvoiceStatus[] = ['unpaid', 'pending', 'paid', 'cancelled', 'expired'];
 
 export function Invoices({ session }: { session: Session }) {
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { items: invoices, loading, error, refresh } = useMerchantList<Invoice>('/invoices');
   const [notice, setNotice] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null);
@@ -54,44 +54,26 @@ export function Invoices({ session }: { session: Session }) {
   const [cancelError, setCancelError] = useState('');
   const [linkFallback, setLinkFallback] = useState('');
   const [menu, setMenu] = useState<{ invoice: Invoice; anchor: HTMLElement } | null>(null);
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('all');
+  const { query, setQuery, filter, setFilter, visible } = useInvoiceFilters(invoices);
   const [pending, setPending] = useState(() => getPending(session.merchant.id));
   const [sendBusy, setSendBusy] = useState(false);
   const [sendError, setSendError] = useState('');
-
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const { data } = await merchantApi.get<Invoice[]>('/invoices');
-      setInvoices(data);
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
 
   async function sendInvoice(request: PendingInvoice) {
     if (readSession()?.sessionId !== session.sessionId || sendBusy) return;
     // A manual retry after a new login belongs to the current session.
     const current = { ...request, sessionId: session.sessionId };
-    savePending(current);
+    try {
+      savePending(current);
+    } catch {
+      setSendError('Không thể lưu yêu cầu trong tab này. Kiểm tra bộ nhớ trình duyệt rồi thử lại.');
+      return;
+    }
     setPending(current);
     setSendBusy(true);
     setSendError('');
     try {
-      await merchantApi.post<Invoice>('/invoices', current.payload, {
-        ...idempotency(current.key),
-        headers: {
-          ...idempotency(current.key).headers,
-          Authorization: `Bearer ${session.accessToken}`,
-        },
-      });
+      await createInvoiceRequest(current.payload, current.key, session);
       clearPending(current.merchantId, current.key);
       if (readSession()?.sessionId !== session.sessionId) return;
       setPending(null);
@@ -130,11 +112,11 @@ export function Invoices({ session }: { session: Session }) {
   }
 
   async function cancel() {
-    if (!cancelTarget) return;
+    if (!cancelTarget || cancelBusy || readSession()?.sessionId !== session.sessionId) return;
     setCancelBusy(true);
     setCancelError('');
     try {
-      await merchantApi.post(`/invoices/${encodeURIComponent(cancelTarget.id)}/cancel`);
+      await cancelInvoiceRequest(cancelTarget.id);
       setCancelTarget(null);
       setNotice('Đã hủy hóa đơn.');
       void refresh();
@@ -156,12 +138,6 @@ export function Invoices({ session }: { session: Session }) {
     }
   }
 
-  const visible = invoices.filter((invoice) => {
-    const match = `${invoice.description} ${invoice.id}`
-      .toLocaleLowerCase('vi')
-      .includes(query.trim().toLocaleLowerCase('vi'));
-    return match && (filter === 'all' || invoice.status === filter);
-  });
   const stats = [
     {
       label: 'Tổng hóa đơn',
@@ -230,7 +206,7 @@ export function Invoices({ session }: { session: Session }) {
           Có một yêu cầu tạo hóa đơn chưa xác định kết quả. Gửi lại yêu cầu gốc trước khi tạo mới.
         </Alert>
       )}
-      {sendError && (
+      {sendError && !createOpen && (
         <Alert severity="error" className="pending-alert" onClose={() => setSendError('')}>
           {sendError}
         </Alert>
@@ -276,7 +252,7 @@ export function Invoices({ session }: { session: Session }) {
           <TextField
             select
             value={filter}
-            onChange={(event) => setFilter(event.target.value)}
+            onChange={(event) => setFilter(event.target.value as InvoiceStatus | 'all')}
             label="Trạng thái"
           >
             <MenuItem value="all">Tất cả</MenuItem>
@@ -391,12 +367,14 @@ export function Invoices({ session }: { session: Session }) {
           )}
         </Menu>
       )}
-      <CreateDialog
-        open={createOpen}
-        busy={sendBusy}
-        onClose={() => setCreateOpen(false)}
-        onCreate={create}
-      />
+      {createOpen && (
+        <CreateInvoiceDialog
+          error={sendError}
+          busy={sendBusy}
+          onClose={() => setCreateOpen(false)}
+          onCreate={create}
+        />
+      )}
       <Dialog
         open={!!cancelTarget}
         onClose={() => !cancelBusy && setCancelTarget(null)}
@@ -439,88 +417,5 @@ export function Invoices({ session }: { session: Session }) {
         message={notice}
       />
     </>
-  );
-}
-
-function CreateDialog({
-  open,
-  busy,
-  onClose,
-  onCreate,
-}: {
-  open: boolean;
-  busy: boolean;
-  onClose: () => void;
-  onCreate: (input: InvoiceInput) => void;
-}) {
-  const [description, setDescription] = useState('');
-  const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState<Currency>('VND');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const next: Record<string, string> = {};
-    if (!description.trim() || description.length > 255)
-      next.description = 'Nhập mô tả từ 1 đến 255 ký tự.';
-    let minor = '';
-    try {
-      minor = parseAmount(amount, currency);
-    } catch (caught) {
-      next.amount = (caught as Error).message;
-    }
-    setErrors(next);
-    if (Object.keys(next).length) return;
-    onCreate({ description: description.trim(), amount: minor, currency });
-    setDescription('');
-    setAmount('');
-    setCurrency('VND');
-    setErrors({});
-  }
-
-  return (
-    <Dialog open={open} onClose={() => !busy && onClose()} fullWidth maxWidth="sm">
-      <form onSubmit={submit} noValidate>
-        <DialogTitle>Tạo hóa đơn</DialogTitle>
-        <DialogContent className="create-fields">
-          <p>Thông tin hóa đơn sẽ được cố định sau khi tạo.</p>
-          <TextField
-            label="Mô tả khoản thu"
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            error={!!errors.description}
-            helperText={errors.description}
-            autoFocus
-          />
-          <div className="amount-fields">
-            <TextField
-              label="Số tiền"
-              value={amount}
-              onChange={(event) => setAmount(event.target.value)}
-              error={!!errors.amount}
-              helperText={errors.amount || 'Ví dụ 1234.50'}
-              slotProps={{ htmlInput: { inputMode: 'decimal' } }}
-            />
-            <TextField
-              select
-              label="Loại tiền"
-              value={currency}
-              onChange={(event) => setCurrency(event.target.value as Currency)}
-            >
-              <MenuItem value="VND">VND</MenuItem>
-              <MenuItem value="USD">USD</MenuItem>
-            </TextField>
-          </div>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={onClose} disabled={busy}>
-            Hủy
-          </Button>
-          <Button type="submit" variant="contained" disabled={busy}>
-            {busy ? 'Đang tạo…' : 'Tạo hóa đơn'}
-          </Button>
-        </DialogActions>
-      </form>
-    </Dialog>
   );
 }

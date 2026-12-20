@@ -1,17 +1,24 @@
 // nexxo-fp: 30fa9f01
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
+import { MerchantRepository } from './merchant/repositories/merchant.repository';
+import { MerchantEntity } from './merchant/entities/merchant.entity';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { DataSource } from 'typeorm';
 import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
-import { MerchantController } from './merchant/merchant.controller';
-import { MerchantService } from './merchant/merchant.service';
+import { InvoiceController } from './invoice/invoice.controller';
+import { InvoiceRepository } from './invoice/invoice.repository';
+import { InvoiceService } from './invoice/invoice.service';
 import { MockProviderService } from './payment/mock-provider.service';
+import { PaymentAdmissionService } from './payment/payment-admission.service';
+import { PaymentSettlementService } from './payment/payment-settlement.service';
+import { PaymentRepository } from './payment/payment.repository';
+import { ProviderDeliveryService } from './payment/provider-delivery.service';
 import { PaymentController } from './payment/payment.controller';
 import { PaymentService } from './payment/payment.service';
 import { RedisService } from './redis/redis.service';
@@ -39,15 +46,24 @@ integration('validation rejection HTTP audit', () => {
       deleteSession: async () => undefined,
     };
     const testingModule = await Test.createTestingModule({
-      controllers: [AuthController, MerchantController, PaymentController],
+      controllers: [AuthController, InvoiceController, PaymentController],
       providers: [
         { provide: DataSource, useValue: db },
         { provide: ConfigService, useValue: config },
         { provide: JwtService, useValue: jwt },
         { provide: RedisService, useValue: redis },
         AuthService,
-        MerchantService,
+        InvoiceService,
+        InvoiceRepository,
+        {
+          provide: MerchantRepository,
+          useValue: new MerchantRepository(db.getRepository(MerchantEntity)),
+        },
         PaymentService,
+        PaymentAdmissionService,
+        PaymentSettlementService,
+        PaymentRepository,
+        ProviderDeliveryService,
         MockProviderService,
         JwtAuthGuard,
       ],
@@ -109,7 +125,7 @@ integration('validation rejection HTTP audit', () => {
   });
 
   it('rejects an amount override without recording raw inputs or consuming a payment key', async () => {
-    const invoice = await http.get(MerchantService).create(merchantId, 'invoice-http', {
+    const invoice = await http.get(InvoiceService).create(merchantId, 'invoice-http', {
       description: 'Immutable',
       amount: '1250',
       currency: 'USD',
@@ -153,5 +169,34 @@ integration('validation rejection HTTP audit', () => {
       status: 'pending',
       invoice: { amount: '1250', currency: 'USD' },
     });
+  });
+
+  it('preserves validation responses and avoids logging request data when audit writes fail', async () => {
+    const log = vi.spyOn(Logger, 'error').mockImplementation(() => undefined);
+    const logInstance = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    await db.query('ALTER TABLE audit_events RENAME TO offline_audit_events');
+    try {
+      for (const path of ['/api/invoices', '/api/public/' + 'a'.repeat(64) + '/charge']) {
+        const res = await fetch(baseUrl + path, {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + testToken, 'content-type': 'application/json' },
+          body: JSON.stringify({ extra: 'private input' }),
+          signal: AbortSignal.timeout(3000),
+        });
+        expect(res.status).toBe(400);
+      }
+      const messages = JSON.stringify([...log.mock.calls, ...logInstance.mock.calls]);
+      expect(messages).toContain('Could not record invalid invoice payload');
+      expect(messages).toContain('Could not record charge rejection');
+      expect(
+        messages.includes('private input') ||
+          messages.includes(testToken) ||
+          messages.includes('a'.repeat(64)),
+      ).toBe(false);
+    } finally {
+      log.mockRestore();
+      logInstance.mockRestore();
+      await db.query('ALTER TABLE offline_audit_events RENAME TO audit_events');
+    }
   });
 });

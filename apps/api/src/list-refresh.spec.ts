@@ -1,16 +1,16 @@
 // nexxo-fp: 8776ea54
 import { expect, it, vi } from 'vitest';
-import { MerchantService } from './merchant/merchant.service';
+import { InvoiceRepository } from './invoice/invoice.repository';
+import { InvoiceService } from './invoice/invoice.service';
 import { MockProviderService } from './payment/mock-provider.service';
-import { PaymentService } from './payment/payment.service';
-import { integration, testDb } from './testing';
+import { integration, testDb, testPayments } from './testing';
 
 integration('merchant list refresh', () => {
   it('locks only invoices with work due, including a stored result before timeout', async () => {
     const db = await testDb();
     try {
-      const payments = new PaymentService(db, new MockProviderService(db));
-      const merchant = new MerchantService(db, payments);
+      const payments = testPayments(db, new MockProviderService(db));
+      const merchant = new InvoiceService(db, payments, new InvoiceRepository());
       const [{ id }] = await db.query(
         "INSERT INTO merchants(email,display_name,password_hash) VALUES('list@example.test','List','unused') RETURNING id",
       );

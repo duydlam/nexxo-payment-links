@@ -7,8 +7,9 @@ import { type INestApplication, ValidationPipe, ServiceUnavailableException } fr
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { OutboxRepository } from '../outbox/outbox.repository';
 import { PaymentScan } from '../scan';
-import { integration, testDb } from '../testing';
+import { integration, testDb, testPayments } from '../testing';
 import { MockProviderService } from './mock-provider.service';
 import { PaymentAdmissionPool } from './payment-admission-pool';
 import { PaymentService } from './payment.service';
@@ -29,14 +30,14 @@ integration('payment admission with independent pools', () => {
     main = await new DataSource({ ...db.options, extra: { max: 1 } }).initialize();
     intake = new PaymentAdmissionPool(main);
     await intake.prepare();
-    payments = new PaymentService(main, new MockProviderService(main), intake);
-    replica = new PaymentService(db, new MockProviderService(db));
+    payments = testPayments(main, new MockProviderService(main), intake);
+    replica = testPayments(db, new MockProviderService(db));
     const moduleRef = await Test.createTestingModule({
       controllers: [PaymentController],
       providers: [{ provide: PaymentService, useValue: payments }],
     }).compile();
     http = moduleRef.createNestApplication({ logger: false });
-    http.use(paymentAdmissionMiddleware(intake));
+    http.use(paymentAdmissionMiddleware(intake, main));
     http.setGlobalPrefix('api');
     http.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }));
     await http.listen(0, '127.0.0.1');
@@ -181,7 +182,7 @@ integration('payment admission with independent pools', () => {
                (SELECT id FROM attempts WHERE invoice_id=$1)`,
             [item.id],
           );
-          await new PaymentScan(db, replica).run();
+          await new PaymentScan(new OutboxRepository(db), replica).run();
         } else {
           await expect(payments.charge(item.token, key, command, new Date())).rejects.toThrow(
             'Payment link đã hết hạn',
@@ -354,6 +355,25 @@ integration('payment admission with independent pools', () => {
       held[2].abort();
       expect(await held[1].status).toBe(400);
       expect(await held[3].status).toBe(408);
+      await waitUntil(
+        async () =>
+          (
+            await db.query(
+              "SELECT id FROM audit_events WHERE invoice_id=$1 AND event='PAYMENT_REJECTED' AND reason IN ('admission_unavailable','body_timeout')",
+              [item.id],
+            )
+          ).length === 2,
+      );
+      const events = await db.query(
+        "SELECT reason,details FROM audit_events WHERE invoice_id=$1 AND event='PAYMENT_REJECTED' ORDER BY reason",
+        [item.id],
+      );
+      expect(events.map((e: { reason: string }) => e.reason)).toEqual([
+        'admission_unavailable',
+        'body_timeout',
+      ]);
+      expect(JSON.stringify(events)).not.toContain(item.token);
+      expect(events[1].details.actor).toBe('payer');
       await waitForReaders(0);
       expect(await db.query('SELECT id FROM attempts WHERE invoice_id=$1', [item.id])).toEqual([]);
       const next = begin(item.token);

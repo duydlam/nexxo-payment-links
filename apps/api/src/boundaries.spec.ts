@@ -1,15 +1,16 @@
 // nexxo-fp: da9586fc
 import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { MerchantService } from './merchant/merchant.service';
+import { InvoiceRepository } from './invoice/invoice.repository';
+import { InvoiceService } from './invoice/invoice.service';
 import { MockProviderService } from './payment/mock-provider.service';
 import { PaymentService } from './payment/payment.service';
-import { integration, testDb } from './testing';
+import { integration, testDb, testPayments } from './testing';
 
 integration('payment link boundaries', () => {
   let admin: DataSource;
   let db: DataSource;
-  let merchant: MerchantService;
+  let merchant: InvoiceService;
   let payments: PaymentService;
   let merchantId: string;
   const cutoff = new Date('2030-01-01T00:00:00.000Z');
@@ -38,8 +39,8 @@ integration('payment link boundaries', () => {
       "INSERT INTO merchants(email,display_name,password_hash) VALUES ('boundary@example.test','Boundary','unused') RETURNING id",
     );
     merchantId = row.id;
-    payments = new PaymentService(db, new MockProviderService(db));
-    merchant = new MerchantService(db, payments);
+    payments = testPayments(db, new MockProviderService(db));
+    merchant = new InvoiceService(db, payments, new InvoiceRepository());
   });
 
   afterAll(async () => {

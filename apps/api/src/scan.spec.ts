@@ -3,20 +3,22 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import { ConfigService } from '@nestjs/config';
 import { RedisService } from './redis/redis.service';
-import { redisDatabase } from './shared';
+import { redisDatabase } from './redis/redis-options';
 import { beforeAll, afterAll, expect, it, vi } from 'vitest';
 import type { DataSource } from 'typeorm';
 import { PaymentService } from './payment/payment.service';
 import { MockProviderService } from './payment/mock-provider.service';
-import { integration, testDb } from './testing';
-import { PaymentScan, startScheduler } from './scan';
+import { integration, testDb, testPayments } from './testing';
+import { OutboxRepository } from './outbox/outbox.repository';
+import { startScheduler } from './outbox/scheduler';
+import { PaymentScan } from './scan';
 
 integration('Outbox leases and recovery', () => {
   let db: DataSource, scan: PaymentScan, service: PaymentService;
   beforeAll(async () => {
     db = await testDb();
-    service = new PaymentService(db, new MockProviderService(db));
-    scan = new PaymentScan(db, service);
+    service = testPayments(db, new MockProviderService(db));
+    scan = new PaymentScan(new OutboxRepository(db), service);
   });
   afterAll(async () => {
     await db?.destroy();

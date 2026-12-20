@@ -4,6 +4,21 @@
 
 Local and released evidence for the [45 acceptance criteria](../requirements.md#L151). The checkout is simulated. All amounts, identities and references in the screenshots are test data. The [implementation checklist](../implementation-plan.md) keeps the PR, deployment and production review separate.
 
+## Module refactor
+
+Checked the [module boundaries](../README.md#module-ownership) with isolated local PostgreSQL and Redis instances. The API, worker and Nginx used fresh Nx builds mounted read-only in existing runtime images. Local Docker disk space was limited. The CI stack check builds the images separately.
+
+| Local gate                         | Passed  | Statements | Branches | Functions | Lines  |
+| ---------------------------------- | ------- | ---------- | -------- | --------- | ------ |
+| API including database integration | 152/152 | 86.92%     | 78.83%   | 87.92%    | 89.23% |
+| Web                                | 73/73   | 85.61%     | 81.11%   | 82.31%    | 88.59% |
+
+- Ran Nx lint, typecheck, test and build for both apps without cache, followed by `pnpm test:coverage` and `node --test apps/api/tests/http.mjs` (2/2). Coverage counts include the unit tests.
+- Chrome 159 headless with a temporary profile. Registered a merchant, [created an invoice](../evidence/module-refactor/01-create.png), [copied its link](../evidence/module-refactor/02-invoice.png) and opened [public checkout](../evidence/module-refactor/03-checkout.png) in a separate context.
+- Chose card failure, observed [pending](../evidence/module-refactor/04-pending.png), refreshed manually, [retried with QR](../evidence/module-refactor/05-retry-qr.png) and refreshed to [paid](../evidence/module-refactor/06-paid.png). The public flow issued three GETs and two POSTs without merchant authorization. Verified [merchant status](../evidence/module-refactor/07-merchant-paid.png) and persistence after logout and sign-in.
+- Created 16 independent invoices through the API. Charged each in Chrome across VND desktop and USD mobile, card, bank, QR and wallet, success and failure. All 16 passed. PostgreSQL showed 16 distinct combinations, one attempt each, with eight succeeded/paid and eight failed/unpaid. See [mobile wallet](../evidence/module-refactor/08-mobile-wallet.png) and [mobile result](../evidence/module-refactor/09-mobile-paid.png).
+- Ran seed twice and cleanup twice. Reconciliation counts were 2, 2, 0, 0. The 36 unrelated invoices remained after cleanup.
+
 ## Checkout after a suspended tab
 
 Production PR #4 showed stale charge controls in Chrome's accessibility tree after the tab returned. The server had expired the invoice. That session had no clock telemetry and the capture surface stalled. The following local experiment isolates a reproducible failure mode without attributing every production symptom to it.

@@ -1,5 +1,11 @@
 // nexxo-fp: 3a30c5ff
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  Injectable,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { RedisService } from '../redis/redis.service';
 import type { RequestIdentity } from './auth.types';
@@ -18,8 +24,8 @@ export class JwtAuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const [scheme, token, extra] = request.headers.authorization?.split(' ') ?? [];
-    if (scheme !== 'Bearer' || !token || extra) {
+    const token = /^Bearer +([^\s,]+)$/i.exec(request.headers.authorization ?? '')?.[1];
+    if (!token) {
       throw new UnauthorizedException('Bearer token is required');
     }
 
@@ -38,7 +44,13 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Bearer token is invalid');
     }
 
-    if ((await this.redis.getSession(claims.sid)) !== claims.sub) {
+    let merchantId: string | null;
+    try {
+      merchantId = await this.redis.getSession(claims.sid);
+    } catch {
+      throw new ServiceUnavailableException('Session store unavailable');
+    }
+    if (merchantId !== claims.sub) {
       throw new UnauthorizedException('Session revoked');
     }
     request.user = { sub: claims.sub, sid: claims.sid };

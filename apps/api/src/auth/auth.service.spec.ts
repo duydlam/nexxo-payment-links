@@ -7,6 +7,8 @@ import { validate } from 'class-validator';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DataSource } from 'typeorm';
 import { RedisService } from '../redis/redis.service';
+import { MerchantRepository } from '../merchant/repositories/merchant.repository';
+import { MerchantEntity } from '../merchant/entities/merchant.entity';
 import { integration, testDb } from '../testing';
 import { RegisterDto } from './auth.dto';
 import { AuthService } from './auth.service';
@@ -17,6 +19,9 @@ describe('registration validation', () => {
     ['', false],
     ['   ', false],
     ['x'.repeat(100), true],
+    ['x'.repeat(99) + '😀', true],
+    ['x'.repeat(99) + '❤️', false],
+    ['a\0b', false],
     ['x'.repeat(101), false],
   ])('validates display name %s', async (displayName, valid) => {
     const input = plainToInstance(RegisterDto, {
@@ -66,7 +71,13 @@ integration('merchant authentication and independent sessions', () => {
     db = await testDb();
     redis = new RedisService(config);
     await redis.onModuleInit();
-    auth = new AuthService(db, jwt, redis, config);
+    auth = new AuthService(
+      db,
+      jwt,
+      redis,
+      config,
+      new MerchantRepository(db.getRepository(MerchantEntity)),
+    );
     guard = new JwtAuthGuard(jwt, redis);
   });
 
@@ -115,7 +126,13 @@ integration('merchant authentication and independent sessions', () => {
       },
       deleteSession: async () => undefined,
     } as unknown as RedisService;
-    const isolated = new AuthService(db, jwt, failingRedis, config);
+    const isolated = new AuthService(
+      db,
+      jwt,
+      failingRedis,
+      config,
+      new MerchantRepository(db.getRepository(MerchantEntity)),
+    );
     await expect(
       isolated.register({
         ...input,

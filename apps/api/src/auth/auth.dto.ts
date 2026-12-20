@@ -1,5 +1,6 @@
 // nexxo-fp: ee9376b1
-import { IsEmail, IsString, Length, Matches, MaxLength } from 'class-validator';
+import { Label } from '../label';
+import { IsEmail, IsString, Length, MaxLength } from 'class-validator';
 
 export class LoginDto {
   @IsEmail()
@@ -15,8 +16,6 @@ export class RegisterDto extends LoginDto {
   @Length(8, 128)
   override password!: string;
 
-  @IsString()
-  @Length(1, 100)
-  @Matches(/\S/)
+  @Label(100)
   displayName!: string;
 }
