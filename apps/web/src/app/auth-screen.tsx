@@ -1,6 +1,7 @@
 // nexxo-fp: 8f6aaef4
 
-import { useState, type FormEvent } from 'react';
+import { validLabel, passwordLength } from './text-length';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Alert, Button, IconButton, InputAdornment, TextField } from '@mui/material';
 import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded';
 import VisibilityRounded from '@mui/icons-material/VisibilityRounded';
@@ -27,13 +28,22 @@ export function AuthScreen({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     const next: Record<string, string> = {};
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) next.email = 'Nhập địa chỉ email hợp lệ.';
-    if (password.length < 8 || password.length > 128)
-      next.password = 'Mật khẩu cần từ 8 đến 128 ký tự.';
-    if (register && (!displayName.trim() || displayName.length > 100))
+    const size = passwordLength(password);
+    if (size < 8 || size > 128) next.password = 'Mật khẩu cần từ 8 đến 128 ký tự.';
+    if (register && !validLabel(displayName, 100))
       next.displayName = 'Nhập tên từ 1 đến 100 ký tự.';
     setErrors(next);
     setError('');
@@ -45,12 +55,13 @@ export function AuthScreen({
         password,
         ...(register ? { displayName: displayName.trim() } : {}),
       });
+      if (!active.current) return;
       onSession(response.data);
       navigate('/invoices');
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (active.current) setError(errorMessage(caught));
     } finally {
-      setBusy(false);
+      if (active.current) setBusy(false);
     }
   }
 

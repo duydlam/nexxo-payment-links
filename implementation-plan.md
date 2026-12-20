@@ -205,9 +205,9 @@ Dùng phản hồi giả lập trong integration tests của T22. Đối chiếu
 
 Các dòng dưới đây ghi nhận [kết quả local](docs/ACCEPTANCE.md#local-boundary-review) trên nhánh `codex/payment-boundary-audit`. Bằng chứng triển khai của T29 và T30 chỉ áp dụng cho bản `9fc7547`.
 
-- [x] **P1 · T13, T23, AC-32.** [Test tiếp nhận](apps/api/src/payment/payment-admission.integration.spec.ts) giữ body chưa hoàn tất qua hạn, kiểm tra worker chờ và xét lại trạng thái. Thử sweep trước khi đăng ký khóa, khi hết chỗ, lúc client đóng và khi hết hạn đọc body.
+- [x] **P1 · T13, T23, AC-32.** [Test tiếp nhận](apps/api/tests/payment/payment-admission.integration.spec.ts) giữ body chưa hoàn tất qua hạn, kiểm tra worker chờ và xét lại trạng thái. Thử sweep trước khi đăng ký khóa, khi hết chỗ, lúc client đóng và khi hết hạn đọc body.
 - [x] **P2 · T23.** Hai lệnh hợp lệ trước hạn cùng chờ một invoice. Ép rollback riêng A tại PostgreSQL. B tạo đúng một attempt và hai Outbox. Không có sự kiện hết hạn sớm. Gửi lại B sau hạn trả thành công.
-- [x] **P2 · T24, AC-20.** [Hai process độc lập](apps/api/src/payment/worker-crash.integration.spec.ts) với SIGKILL sau charge hoặc sau khi commit receipt. Đếm charge, receipt, sự kiện, kiểm tra claim cũ và thời điểm gốc.
+- [x] **P2 · T24, AC-20.** [Hai process độc lập](apps/api/tests/payment/worker-crash.integration.spec.ts) với SIGKILL sau charge hoặc sau khi commit receipt. Đếm charge, receipt, sự kiện, kiểm tra claim cũ và thời điểm gốc.
 - [x] **P2 · T06, T17, AC-13, AC-32.** [Test checkout](apps/web/src/app/checkout-time.spec.tsx) và Chrome với đồng hồ lệch hai chiều, qua hạn khi tab mở, giữ pending, thử gửi lại và làm mới thủ công.
 - [x] **P3 · T29–T30, AC-24, AC-45.** Cập nhật tài liệu và liên kết [proof production PR #3](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435), giữ riêng kết quả PR #2.
 

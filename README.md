@@ -32,6 +32,33 @@ With the local stack running, run `pnpm seed:local` from the repository root. Si
 
 Run `pnpm seed:local:clean` to remove the sample. Both commands can be repeated. The seed records its own IDs and preserves a sample merchant if you created additional invoices under it. An existing unmarked account is never overwritten. Never reuse the test password. The commands require the development Compose profile, local database name and explicit local seed flag. Startup and migrations do not seed data.
 
+## Module ownership
+
+| Module                                                            | Responsibility                                                                                                                                                                    |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Merchant](apps/api/src/merchant/) and [Auth](apps/api/src/auth/) | Merchant stores account identity. Auth verifies credentials and owns JWT and Redis session lifecycle.                                                                             |
+| [Invoice](apps/api/src/invoice/)                                  | Create, list, read, cancel and scope invoices to the authenticated merchant. Ask Payment to settle outstanding work before returning refreshed state.                             |
+| [Payment](apps/api/src/payment/)                                  | Admit a charge, apply idempotency, record provider receipts, settle attempts and classify reconciliation entries. The public service delegates these steps to separate providers. |
+| [Reconciliation](apps/api/src/reconciliation/)                    | Persist classifications in the caller's settlement transaction. Expose read-only rows scoped to the current merchant.                                                             |
+| [Outbox](apps/api/src/outbox/)                                    | Schedule scans, claim work and manage retries. The worker calls Payment for business transitions.                                                                                 |
+| [Merchant UI](apps/web/src/app/invoices.tsx)                      | Coordinate invoice actions. Dedicated hooks manage filters and merchant-scoped lists, and the create dialog owns presentation.                                                    |
+| [Checkout UI](apps/web/src/app/checkout.tsx)                      | Render public state. The checkout hook owns requests and retries, and the expiry hook handles clock and tab lifecycle events.                                                     |
+
+TypeORM repositories use the active transaction's manager for locked work. PostgreSQL-specific operations such as advisory locks, lease checks and conditional writes retain explicit SQL. Migrations own the schema. See the [local regression checks](docs/ACCEPTANCE.md#module-refactor).
+
+### Merchant lists
+
+`GET /api/invoices` and `GET /api/reconciliations` return arrays of up to 50 rows, newest first. When `X-Next-Cursor` is present, pass its value as `?after=<uuid>` for the next page. Both the cursor and the result are scoped to the signed-in merchant. The server orders by timestamp and ID together, preserving PostgreSQL timestamp precision. Refresh only settles invoices on that page. The web app reads the pages sequentially so search and counts still cover all records. Browser memory usage therefore grows with the merchant's history.
+
+### Payment jobs
+
+[PaymentJobStrategyFactory](apps/api/src/payment/strategy/payment-job-strategy.factory.ts) selects one Nest provider per outbox job kind. All four mock methods share the same provider behavior.
+
+- [MockProviderResultStrategy](apps/api/src/payment/strategy/mock-provider-result.strategy.ts) prepares an idempotent charge and commits the receipt before settlement.
+- [PaymentTimeoutStrategy](apps/api/src/payment/strategy/payment-timeout.strategy.ts) asks settlement to check for a timely receipt without issuing a charge.
+
+[Admission](apps/api/src/payment/admission/) owns intake and idempotency. [Settlement](apps/api/src/payment/settlement/) owns status transitions, receipt ordering and recovery for both strategies. A job with an unknown kind fails before either strategy runs.
+
 ## What protects a payment
 
 - **Money.** React converts ordinary decimal strings into minor units using integer arithmetic. Nest validates a digit string, converts through `BigInt` and writes PostgreSQL `BIGINT`. The API round trips strings. USD has two minor digits, VND has none. Extra zeroes are safe. Fractional minor units, negative numbers, exponential notation and overflow are rejected.
@@ -44,6 +71,8 @@ Run `pnpm seed:local:clean` to remove the sample. Both commands can be repeated.
 ### Sign-in and trade-offs
 
 API sessions and BullMQ use the same Redis logical database. Production defaults to DB 1 and development to DB 0. Set `REDIS_DB` to override both processes together. The Redis account needs `SELECT` for nonzero databases. Retain the application key prefix for ACL isolation and drain or migrate active sessions before changing databases.
+
+Registration prepares a session for a new random merchant ID before attempting the unique account insert. The client receives the bearer only after that insert succeeds. A failed insert triggers session deletion. If Redis is unreachable during cleanup, the unpublished entry expires at the JWT deadline. No database transaction waits for Redis.
 
 Email and password keep the exercise self-contained. The API hashes passwords with Argon2id and a per-password salt. Signed JWTs carry a merchant and session ID. Redis allows only live sessions until JWT expiry. Logout removes the current session immediately. Other devices keep independent sessions. There is no refresh token.
 
@@ -90,6 +119,8 @@ docker compose -f compose.test.yaml down -v
 ```
 
 The CI and release workflows run `pnpm test:coverage` against the full application source in each project, including files never imported by tests. The minimums are 80% lines, 77% statements, 73% branches and 75% functions. View the HTML reports under `apps/{api,web}/test-output/vitest/coverage/`. Run `pnpm test:integration` for the backend suite alone.
+
+[API tests](apps/api/tests/) mirror the module layout in `apps/api/src`. Vitest discovers the specs there. The HTTP smoke test runs separately with Node, and the crash fixture runs as a child process.
 
 The regular test target skips suites requiring external services. The separate integration command requires a disposable PostgreSQL instance on loopback port 15489 and Redis on 16389. Each backend suite creates and drops its own database. With the full local application running, `node --test apps/api/tests/http.mjs` checks the HTTP contract and actual worker using synthetic accounts. It creates persistent local test invoices. Chrome inspection is manual. CI runs the quality checks, integration suite and Compose HTTP check.
 

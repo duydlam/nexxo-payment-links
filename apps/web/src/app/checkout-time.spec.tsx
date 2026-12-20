@@ -42,6 +42,50 @@ function advance(ms: number) {
 }
 
 describe('checkout expiry', () => {
+  it('sends the selected charge payload with one idempotency key', async () => {
+    vi.spyOn(publicApi, 'get').mockResolvedValue(response(invoice));
+    const post = vi.spyOn(publicApi, 'post').mockResolvedValue(
+      response({
+        reference: 'attempt-1',
+        status: 'pending',
+        invoice: { ...invoice, status: 'pending' },
+      }),
+    );
+    await openCheckout();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Charge Success' }));
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith(
+      `/public/${token}/charge`,
+      {
+        method: 'card',
+        outcome: 'success',
+      },
+      { headers: { 'Idempotency-Key': expect.stringMatching(/^[\w-]{36}$/) } },
+    );
+  });
+
+  it('ignores an invoice response superseded by a newer checkout token', async () => {
+    let resolveFirst!: (value: unknown) => void;
+    const get = vi
+      .spyOn(publicApi, 'get')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }) as never,
+      )
+      .mockResolvedValueOnce(response({ ...invoice, merchantName: 'Current Merchant' }));
+    const { rerender } = render(<Checkout token={token} />);
+    await act(async () => rerender(<Checkout token={'b'.repeat(64)} />));
+    expect(screen.getByText('Current Merchant')).toBeTruthy();
+    await act(async () => resolveFirst(response({ ...invoice, merchantName: 'Stale Merchant' })));
+    expect(screen.getByText('Current Merchant')).toBeTruthy();
+    expect(screen.queryByText('Stale Merchant')).toBeNull();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['2000-01-01T00:00:00Z', '2040-01-01T00:00:00Z'])(
     'uses server time when the device clock starts at %s',
     async (deviceTime) => {

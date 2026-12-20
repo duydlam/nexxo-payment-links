@@ -1,9 +1,10 @@
 // nexxo-fp: a9a26387
 import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+
 import { AuthService } from './auth.service';
-import { LoginDto, RegisterDto } from './auth.dto';
 import type { AuthResult, RequestIdentity } from './auth.types';
 import { CurrentUser } from './current-user.decorator';
+import { LoginDto, RegisterDto } from './dto/auth.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
 @Controller('auth')
