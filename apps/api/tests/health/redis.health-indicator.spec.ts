@@ -1,9 +1,9 @@
-// nexxo-fp: 5b0367cf
+// nexxo-fp: cedef150
 import { HealthIndicatorService, TerminusModule } from '@nestjs/terminus';
 import { Test } from '@nestjs/testing';
 import { vi } from 'vitest';
-import { RedisService } from '../redis/redis.service';
-import { RedisHealthIndicator } from './redis.health-indicator';
+import { RedisService } from '../../src/redis/redis.service';
+import { RedisHealthIndicator } from '../../src/health/redis.health-indicator';
 
 describe('RedisHealthIndicator', () => {
   it('checks Redis with PING and applies a bounded timeout', async () => {

@@ -1,12 +1,12 @@
-// nexxo-fp: 95f01b34
+// nexxo-fp: 04034dfc
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { OutboxRepository } from '../outbox/outbox.repository';
-import { PaymentScan } from '../outbox/payment-scan.service';
+import { OutboxRepository } from '../../src/outbox/outbox.repository';
+import { PaymentScan } from '../../src/outbox/payment-scan.service';
 import { integration, testDb, testPayments } from '../testing';
-import { MockProviderService } from './mock-provider.service';
-import { PaymentService } from './payment.service';
+import { MockProviderService } from '../../src/payment/mock-provider.service';
+import { PaymentService } from '../../src/payment/payment.service';
 
 // Substitute database clock expressions at the query boundary. All locks,
 // writes, rollbacks and concurrent transactions still run in PostgreSQL.

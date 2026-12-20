@@ -105,6 +105,8 @@ docker compose -f compose.test.yaml down -v
 
 The CI and release workflows run `pnpm test:coverage` against the full application source in each project, including files never imported by tests. The minimums are 80% lines, 77% statements, 73% branches and 75% functions. View the HTML reports under `apps/{api,web}/test-output/vitest/coverage/`. Run `pnpm test:integration` for the backend suite alone.
 
+[API tests](apps/api/tests/) mirror the module layout in `apps/api/src`. Vitest discovers the specs there. The HTTP smoke test runs separately with Node, and the crash fixture runs as a child process.
+
 The regular test target skips suites requiring external services. The separate integration command requires a disposable PostgreSQL instance on loopback port 15489 and Redis on 16389. Each backend suite creates and drops its own database. With the full local application running, `node --test apps/api/tests/http.mjs` checks the HTTP contract and actual worker using synthetic accounts. It creates persistent local test invoices. Chrome inspection is manual. CI runs the quality checks, integration suite and Compose HTTP check.
 
 ## Delivery and agent review

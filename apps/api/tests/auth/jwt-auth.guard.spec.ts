@@ -1,4 +1,4 @@
-// nexxo-fp: 6367a060
+// nexxo-fp: a247c031
 import {
   type ExecutionContext,
   ServiceUnavailableException,
@@ -6,8 +6,8 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { RedisService } from '../redis/redis.service';
-import { JwtAuthGuard } from './jwt-auth.guard';
+import { RedisService } from '../../src/redis/redis.service';
+import { JwtAuthGuard } from '../../src/auth/jwt-auth.guard';
 
 describe('JwtAuthGuard', () => {
   const verifyAsync = vi.fn();

@@ -1,6 +1,6 @@
-// nexxo-fp: 2fa91cbb
+// nexxo-fp: 81edab93
 import { expect, it, vi } from 'vitest';
-import { runInBatches } from './batch.util';
+import { runInBatches } from '../../src/persistence/batch.util';
 
 it('bounds database work and finishes the last partial batch', async () => {
   let active = 0;

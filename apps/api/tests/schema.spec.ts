@@ -1,11 +1,11 @@
-// nexxo-fp: f7ccb1fc
+// nexxo-fp: a798f367
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { DataSource } from 'typeorm';
 import { integration, testDb } from './testing';
-import { migrate } from './schema';
-import { lock } from './persistence/transaction-lock';
-import { requestKey, saveKey } from './persistence/request-key.repository';
-import { settings } from './config/payment-settings';
+import { migrate } from '../src/schema';
+import { lock } from '../src/persistence/transaction-lock';
+import { requestKey, saveKey } from '../src/persistence/request-key.repository';
+import { settings } from '../src/config/payment-settings';
 
 integration('PostgreSQL invariants', () => {
   let db: DataSource;

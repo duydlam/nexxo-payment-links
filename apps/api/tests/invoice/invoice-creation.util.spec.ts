@@ -1,6 +1,6 @@
-// nexxo-fp: 586a6e61
+// nexxo-fp: aac8cbda
 import { describe, expect, it } from 'vitest';
-import { normalizeInvoiceAmount } from './invoice-creation.util';
+import { normalizeInvoiceAmount } from '../../src/invoice/invoice-creation.util';
 
 describe('normalizeInvoiceAmount', () => {
   it('normalizes leading zeroes and enforces the bigint limit', () => {

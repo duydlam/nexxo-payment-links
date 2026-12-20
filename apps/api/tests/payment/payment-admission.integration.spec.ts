@@ -1,18 +1,18 @@
-// nexxo-fp: b04f8d7f
+// nexxo-fp: 0f349e1a
 import { Test } from '@nestjs/testing';
 import { request } from 'node:http';
-import { PaymentController } from './payment.controller';
-import { paymentAdmissionMiddleware } from './payment-admission.middleware';
+import { PaymentController } from '../../src/payment/payment.controller';
+import { paymentAdmissionMiddleware } from '../../src/payment/payment-admission.middleware';
 import { type INestApplication, ValidationPipe, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { OutboxRepository } from '../outbox/outbox.repository';
-import { PaymentScan } from '../outbox/payment-scan.service';
+import { OutboxRepository } from '../../src/outbox/outbox.repository';
+import { PaymentScan } from '../../src/outbox/payment-scan.service';
 import { integration, testDb, testPayments } from '../testing';
-import { MockProviderService } from './mock-provider.service';
-import { PaymentAdmissionPool } from './payment-admission-pool';
-import { PaymentService } from './payment.service';
+import { MockProviderService } from '../../src/payment/mock-provider.service';
+import { PaymentAdmissionPool } from '../../src/payment/payment-admission-pool';
+import { PaymentService } from '../../src/payment/payment.service';
 
 integration('payment admission with independent pools', () => {
   let http: INestApplication;

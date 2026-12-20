@@ -1,9 +1,9 @@
-// nexxo-fp: 8776ea54
+// nexxo-fp: 9d7e12fd
 import { expect, it, vi } from 'vitest';
-import { InvoiceCancellationService } from './invoice/invoice-cancellation.service';
-import { InvoiceRepository } from './invoice/invoice.repository';
-import { InvoiceService } from './invoice/invoice.service';
-import { MockProviderService } from './payment/mock-provider.service';
+import { InvoiceCancellationService } from '../src/invoice/invoice-cancellation.service';
+import { InvoiceRepository } from '../src/invoice/invoice.repository';
+import { InvoiceService } from '../src/invoice/invoice.service';
+import { MockProviderService } from '../src/payment/mock-provider.service';
 import { integration, testDb, testPayments } from './testing';
 
 integration('merchant list refresh', () => {

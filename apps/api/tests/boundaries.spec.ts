@@ -1,11 +1,11 @@
-// nexxo-fp: da9586fc
+// nexxo-fp: 76e937ec
 import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { InvoiceCancellationService } from './invoice/invoice-cancellation.service';
-import { InvoiceRepository } from './invoice/invoice.repository';
-import { InvoiceService } from './invoice/invoice.service';
-import { MockProviderService } from './payment/mock-provider.service';
-import { PaymentService } from './payment/payment.service';
+import { InvoiceCancellationService } from '../src/invoice/invoice-cancellation.service';
+import { InvoiceRepository } from '../src/invoice/invoice.repository';
+import { InvoiceService } from '../src/invoice/invoice.service';
+import { MockProviderService } from '../src/payment/mock-provider.service';
+import { PaymentService } from '../src/payment/payment.service';
 import { integration, testDb, testPayments } from './testing';
 
 integration('payment link boundaries', () => {

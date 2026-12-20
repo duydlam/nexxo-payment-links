@@ -1,4 +1,4 @@
-// nexxo-fp: f05a4ced
+// nexxo-fp: 249251d4
 import { ValidationPipe } from '@nestjs/common';
 
 describe('API validation defaults', () => {

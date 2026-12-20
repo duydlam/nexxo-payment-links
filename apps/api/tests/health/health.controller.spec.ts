@@ -1,9 +1,9 @@
-// nexxo-fp: e1401f3c
+// nexxo-fp: a5ac4d41
 import { HealthCheckService, TypeOrmHealthIndicator } from '@nestjs/terminus';
 import { Test } from '@nestjs/testing';
 import { vi } from 'vitest';
-import { HealthController } from './health.controller';
-import { RedisHealthIndicator } from './redis.health-indicator';
+import { HealthController } from '../../src/health/health.controller';
+import { RedisHealthIndicator } from '../../src/health/redis.health-indicator';
 
 describe('HealthController', () => {
   it('reports process liveness without checking dependencies', () => {

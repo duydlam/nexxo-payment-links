@@ -1,14 +1,14 @@
-// nexxo-fp: abf67cf0
+// nexxo-fp: 65936fa5
 import { fork, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import type { DataSource } from 'typeorm';
 import { expect, it } from 'vitest';
-import { OutboxRepository } from '../outbox/outbox.repository';
-import { PaymentScan } from '../outbox/payment-scan.service';
+import { OutboxRepository } from '../../src/outbox/outbox.repository';
+import { PaymentScan } from '../../src/outbox/payment-scan.service';
 import { integration, testDb, testPayments } from '../testing';
-import { MockProviderService } from './mock-provider.service';
+import { MockProviderService } from '../../src/payment/mock-provider.service';
 
 type WorkerMessage = {
   stage: 'charged' | 'receipted' | 'claimed' | 'done';
@@ -17,7 +17,7 @@ type WorkerMessage = {
   prepareCalls: number;
 };
 
-const fixture = resolve(__dirname, '../../tests/worker-crash.fixture.cjs');
+const fixture = resolve(__dirname, '../worker-crash.fixture.cjs');
 
 function messageAt(child: ChildProcess, stage: WorkerMessage['stage']): Promise<WorkerMessage> {
   return new Promise((resolve, reject) => {

@@ -1,18 +1,18 @@
-// nexxo-fp: b0fbeaa0
-import { PaymentAdmissionService } from './payment/payment-admission.service';
-import { PaymentSettlementService } from './payment/payment-settlement.service';
-import { PaymentRepository } from './payment/payment.repository';
-import { ProviderDeliveryService } from './payment/provider-delivery.service';
-import { PaymentService } from './payment/payment.service';
-import type { MockProviderService } from './payment/mock-provider.service';
-import type { PaymentAdmissionPool } from './payment/payment-admission-pool';
+// nexxo-fp: 3d0f8683
+import { PaymentAdmissionService } from '../src/payment/payment-admission.service';
+import { PaymentSettlementService } from '../src/payment/payment-settlement.service';
+import { PaymentRepository } from '../src/payment/payment.repository';
+import { ProviderDeliveryService } from '../src/payment/provider-delivery.service';
+import { PaymentService } from '../src/payment/payment.service';
+import type { MockProviderService } from '../src/payment/mock-provider.service';
+import type { PaymentAdmissionPool } from '../src/payment/payment-admission-pool';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { describe } from 'vitest';
-import { MerchantEntity } from './merchant/entities/merchant.entity';
-import { InvoiceEntity } from './invoice/invoice.entity';
-import { paymentEntities } from './payment/entities';
-import { migrate } from './schema';
+import { MerchantEntity } from '../src/merchant/entities/merchant.entity';
+import { InvoiceEntity } from '../src/invoice/invoice.entity';
+import { paymentEntities } from '../src/payment/entities';
+import { migrate } from '../src/schema';
 
 export const integration: ReturnType<typeof describe.skipIf> = describe.skipIf(
   process.env.INTEGRATION !== '1',

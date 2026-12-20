@@ -1,13 +1,13 @@
-// nexxo-fp: c0030b0c
+// nexxo-fp: e7701bd1
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { lock } from '../persistence/transaction-lock';
-import { settings } from '../config/payment-settings';
+import { lock } from '../../src/persistence/transaction-lock';
+import { settings } from '../../src/config/payment-settings';
 import { integration, testDb, testPayments } from '../testing';
-import { MockProviderService } from './mock-provider.service';
-import { PaymentService } from './payment.service';
-import type { PaymentMethod, PaymentOutcome } from './payment.types';
+import { MockProviderService } from '../../src/payment/mock-provider.service';
+import { PaymentService } from '../../src/payment/payment.service';
+import type { PaymentMethod, PaymentOutcome } from '../../src/payment/payment.types';
 
 integration('Payment flow against PostgreSQL', () => {
   let db: DataSource;

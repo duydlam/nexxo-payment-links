@@ -1,18 +1,18 @@
-// nexxo-fp: 42565b6a
+// nexxo-fp: c7c17d19
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DataSource } from 'typeorm';
-import { MockProviderService } from '../payment/mock-provider.service';
-import { PaymentService } from '../payment/payment.service';
+import { MockProviderService } from '../../src/payment/mock-provider.service';
+import { PaymentService } from '../../src/payment/payment.service';
 import { integration, testDb, testPayments } from '../testing';
-import { CreateInvoiceDto } from './dto/create-invoice.dto';
-import { InvoiceService } from './invoice.service';
-import { InvoiceCancellationService } from './invoice-cancellation.service';
-import { InvoiceRepository } from './invoice.repository';
-import { ReconciliationRepository } from '../reconciliation/reconciliation.repository';
-import { seed } from '../scripts/seed-local';
+import { CreateInvoiceDto } from '../../src/invoice/dto/create-invoice.dto';
+import { InvoiceService } from '../../src/invoice/invoice.service';
+import { InvoiceCancellationService } from '../../src/invoice/invoice-cancellation.service';
+import { InvoiceRepository } from '../../src/invoice/invoice.repository';
+import { ReconciliationRepository } from '../../src/reconciliation/reconciliation.repository';
+import { seed } from '../../src/scripts/seed-local';
 
 describe('invoice input validation', () => {
   it('requires a nonblank description within 255 characters and integer minor units', async () => {

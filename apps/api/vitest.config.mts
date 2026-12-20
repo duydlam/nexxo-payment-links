@@ -9,12 +9,12 @@ export default defineConfig(() => ({
     watch: false,
     globals: true,
     environment: 'node',
-    include: ['{src,tests}/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
+    include: ['tests/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
     passWithNoTests: false,
     reporters: ['default'],
     coverage: {
       include: ['src/**/*.ts'],
-      exclude: ['**/*.{spec,test}.*', '**/*.d.ts', 'src/testing.ts'],
+      exclude: ['**/*.d.ts'],
       thresholds: { lines: 80, statements: 77, branches: 73, functions: 75 },
       reporter: ['text', 'html'],
 

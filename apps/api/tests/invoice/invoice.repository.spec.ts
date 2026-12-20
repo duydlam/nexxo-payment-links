@@ -1,8 +1,8 @@
-// nexxo-fp: 5013a925
+// nexxo-fp: bd6814d3
 import { NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { EntityManager } from 'typeorm';
-import { InvoiceRepository } from './invoice.repository';
+import { InvoiceRepository } from '../../src/invoice/invoice.repository';
 
 describe('InvoiceRepository', () => {
   it('scopes invoice lookup by both merchant and invoice id', async () => {

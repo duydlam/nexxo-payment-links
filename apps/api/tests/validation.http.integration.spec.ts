@@ -1,29 +1,29 @@
-// nexxo-fp: 30fa9f01
+// nexxo-fp: df6ee5f4
 import { Logger, ValidationPipe } from '@nestjs/common';
-import { MerchantRepository } from './merchant/repositories/merchant.repository';
-import { MerchantEntity } from './merchant/entities/merchant.entity';
+import { MerchantRepository } from '../src/merchant/repositories/merchant.repository';
+import { MerchantEntity } from '../src/merchant/entities/merchant.entity';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { DataSource } from 'typeorm';
-import { AuthController } from './auth/auth.controller';
-import { AuthService } from './auth/auth.service';
-import { JwtAuthGuard } from './auth/jwt-auth.guard';
-import { InvoiceController } from './invoice/invoice.controller';
-import { InvoiceCancellationService } from './invoice/invoice-cancellation.service';
-import { InvoiceRepository } from './invoice/invoice.repository';
-import { InvoiceService } from './invoice/invoice.service';
-import { MockProviderService } from './payment/mock-provider.service';
-import { PaymentAdmissionService } from './payment/payment-admission.service';
-import { PaymentSettlementService } from './payment/payment-settlement.service';
-import { PaymentRepository } from './payment/payment.repository';
-import { ProviderDeliveryService } from './payment/provider-delivery.service';
-import { PaymentController } from './payment/payment.controller';
-import { PaymentService } from './payment/payment.service';
-import { RedisService } from './redis/redis.service';
-import { InvoiceValidationFilter } from './validation.filter';
+import { AuthController } from '../src/auth/auth.controller';
+import { AuthService } from '../src/auth/auth.service';
+import { JwtAuthGuard } from '../src/auth/jwt-auth.guard';
+import { InvoiceController } from '../src/invoice/invoice.controller';
+import { InvoiceCancellationService } from '../src/invoice/invoice-cancellation.service';
+import { InvoiceRepository } from '../src/invoice/invoice.repository';
+import { InvoiceService } from '../src/invoice/invoice.service';
+import { MockProviderService } from '../src/payment/mock-provider.service';
+import { PaymentAdmissionService } from '../src/payment/payment-admission.service';
+import { PaymentSettlementService } from '../src/payment/payment-settlement.service';
+import { PaymentRepository } from '../src/payment/payment.repository';
+import { ProviderDeliveryService } from '../src/payment/provider-delivery.service';
+import { PaymentController } from '../src/payment/payment.controller';
+import { PaymentService } from '../src/payment/payment.service';
+import { RedisService } from '../src/redis/redis.service';
+import { InvoiceValidationFilter } from '../src/validation.filter';
 import { integration, testDb } from './testing';
 
 integration('validation rejection HTTP audit', () => {

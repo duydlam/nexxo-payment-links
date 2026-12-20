@@ -1,4 +1,4 @@
-// nexxo-fp: ff0f3a42
+// nexxo-fp: c03e4dd4
 import { type ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -6,13 +6,13 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DataSource } from 'typeorm';
-import { RedisService } from '../redis/redis.service';
-import { MerchantRepository } from '../merchant/repositories/merchant.repository';
-import { MerchantEntity } from '../merchant/entities/merchant.entity';
+import { RedisService } from '../../src/redis/redis.service';
+import { MerchantRepository } from '../../src/merchant/repositories/merchant.repository';
+import { MerchantEntity } from '../../src/merchant/entities/merchant.entity';
 import { integration, testDb } from '../testing';
-import { RegisterDto } from './dto/auth.dto';
-import { AuthService } from './auth.service';
-import { JwtAuthGuard } from './jwt-auth.guard';
+import { RegisterDto } from '../../src/auth/dto/auth.dto';
+import { AuthService } from '../../src/auth/auth.service';
+import { JwtAuthGuard } from '../../src/auth/jwt-auth.guard';
 
 describe('registration validation', () => {
   it.each([

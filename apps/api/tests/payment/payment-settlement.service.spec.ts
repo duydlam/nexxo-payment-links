@@ -1,7 +1,7 @@
-// nexxo-fp: d08e8f9f
+// nexxo-fp: a1923a2f
 import { describe, expect, it, vi } from 'vitest';
 import type { DataSource, EntityManager } from 'typeorm';
-import { PaymentSettlementService } from './payment-settlement.service';
+import { PaymentSettlementService } from '../../src/payment/payment-settlement.service';
 
 describe('PaymentSettlementService', () => {
   it('persists each provider delivery and clears completed recovery eligibility in one transaction', async () => {
