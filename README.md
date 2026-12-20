@@ -6,9 +6,17 @@ A merchant creates an immutable invoice, shares a link and sees the outcome of a
 
 [Verification and screenshots](docs/ACCEPTANCE.md) · [Requirements](requirements.md) · [Design](solution.md) · [Implementation plan](implementation-plan.md) · [Release contract](docs/RELEASE_SECRETS.md)
 
-[Try the live app](https://nexxo-payment-links.waterbase.io.vn/register) · [Production verification](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435)
+[Try the live app](https://nexxo-payment-links.waterbase.io.vn/register) · [Production verification](https://github.com/duydlam/nexxo-payment-links/pull/7#issuecomment-7890942677)
 
-## Run locally
+## Scope
+
+Each account represents one merchant. A merchant can register, sign in, create a VND or USD invoice with a description and final amount, copy its link, cancel it while unpaid and review its current status. Links expire after 10 minutes by default. Paid, cancelled and expired links remain readable.
+
+Payers can simulate success or failure with card, bank transfer, QR or wallet. A positive invoice accepts one full payment. A failed attempt can be retried while the link is valid. Merchants can inspect late successes and possible duplicate payments in a read-only reconciliation list.
+
+I chose a mock provider so reviewers can reproduce failures, retries and delayed results without provider credentials. Real charges, partial payments, refunds, automated delivery and multi-user merchant accounts are outside this exercise.
+
+## Run locally with one command
 
 With Docker and Compose v2 installed, run this command from the repository root.
 
@@ -59,16 +67,22 @@ TypeORM repositories use the active transaction's manager for locked work. Postg
 
 [Admission](apps/api/src/payment/admission/) owns intake and idempotency. [Settlement](apps/api/src/payment/settlement/) owns status transitions, receipt ordering and recovery for both strategies. A job with an unknown kind fails before either strategy runs.
 
-## What protects a payment
+## Main decisions and trade-offs
+
+I kept invoice state separate from payment attempts. A failed attempt stays in the audit history while the invoice can still be paid. This adds a second lifecycle but lets a retry return the original outcome without undoing a later success.
+
+I chose a PostgreSQL outbox and one recurring worker scan so closing the browser cannot interrupt settlement. The trade-off is latency. A result can wait for the next scan, and a delayed worker can receive it after the timeout. Manual refresh keeps the UI simple but requires the reviewer to request the latest result.
+
+### Payment rules
 
 - **Money.** React converts ordinary decimal strings into minor units using integer arithmetic. Nest validates a digit string, converts through `BigInt` and writes PostgreSQL `BIGINT`. The API round trips strings. USD has two minor digits, VND has none. Extra zeroes are safe. Fractional minor units, negative numbers, exponential notation and overflow are rejected.
 - **Access.** The public URL carries a random 256-bit capability. Forwarding it grants checkout access. Public reads expose six invoice fields. An opaque attempt reference lets the submitting tab check its own result. A separate Axios instance sends no merchant credentials. Management queries include the authenticated merchant ID.
-- **Retries.** Each create or charge sends an `Idempotency-Key`. Invoice keys are scoped by merchant. Payment keys are global. PostgreSQL locks the key and invoice, compares a digest of the command and records its decision. A matching retry replays the original result even if another attempt has since paid the invoice. A different command using the same key is refused. A new intentional attempt gets a fresh key. A separate state machine and partial unique index prevent overlapping attempts and multiple successes.
+- **Retries.** Each create or charge sends an `Idempotency-Key`. Invoice keys are scoped by merchant. Payment keys are global. On a cache miss, PostgreSQL serializes requests for the same key, compares the command digest and records the decision. Payment admission and invoice locking still apply on a cache hit. A matching retry replays the original result even if another attempt has since paid the invoice. A different command using the same key is refused. A new intentional attempt gets a fresh key. A separate state machine and partial unique index prevent overlapping attempts and multiple successes.
 - **Timing.** The link must be valid at backend admission. The API registers a shared invoice lock before parsing a charge body. Expiry waits up to 250 ms for registration and then for admitted transactions. Requests arriving at or after expiry remain ineligible. The timeout starts with attempt creation. A success received strictly before the timeout can pay an invoice after link expiry. Results at or beyond the timeout cannot change the final decision. Receipts are persisted before settlement and ordered by receipt time and PostgreSQL sequence. Duplicate deliveries are audited. Late and potentially duplicate successes have distinct reconciliation entries.
 - **Recovery.** PostgreSQL stores two Outbox rows per accepted charge in the same transaction as the attempt. One recurring BullMQ schedule wakes workers. Workers claim rows with `FOR UPDATE SKIP LOCKED`, use expiring claims, and call the shared business service. The mock provider uses the attempt ID for charge deduplication. A stored response survives a process restart. A worker or API read can recover a stalled payment. Exhausted automatic recovery leaves failed work for manual investigation.
 - **Audit.** State changes, retries, rejected commands, receipts and reconciliation decisions are traceable in PostgreSQL. The public page and merchant screens do not expose the internal event stream.
 
-### Sign-in and trade-offs
+### Redis and merchant sessions
 
 API sessions, business cache and BullMQ use the same Redis logical database. Production defaults to DB 1 and development to DB 0. Set `REDIS_DB` to override both processes together. The Redis account needs `SELECT` for nonzero databases. Retain the application key prefix for ACL isolation and drain or migrate active sessions before changing databases.
 
@@ -78,7 +92,16 @@ Registration prepares a session for a new random merchant ID before attempting t
 
 Email and password keep the exercise self-contained. The API hashes passwords with Argon2id and a per-password salt. Signed JWTs carry a merchant and session ID. Redis allows only live sessions until JWT expiry. Logout removes the current session immediately. Other devices keep independent sessions. There is no refresh token.
 
-The requested localStorage bearer token is readable by scripts running in the page. An XSS bug could expose it. A production hardening pass would use an HttpOnly cookie with CSRF protection, enforce a strict content security policy, add throttling and address account enumeration on signup. The local mock deliberately lets the payer select the provider outcome. A real provider would need an authenticated integration and operational reconciliation. No refunds, partial charges, email delivery or live payment rails are included.
+### Proposed authentication and abuse prevention improvements
+
+The demo stores a one-hour bearer token in `localStorage` by default. This keeps the browser client simple, but a script injected into the page can read the token. The following changes are proposed for a production rollout.
+
+| Proposed change                                                                                                                                                                                       | Benefit and trade-off                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Move the merchant session to a [Secure, HttpOnly cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) with an explicit `SameSite` policy.                          | JavaScript cannot read the cookie. Browsers send it automatically on matching requests, so protect state-changing routes against CSRF. Keep public checkout independent of merchant credentials and use a strict content security policy to reduce XSS risk.                                                                             |
+| Add a CAPTCHA or [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) to login and registration. Validate the challenge on the server.             | This helps reduce automated registrations and login abuse. Challenges can block legitimate users, so provide an accessible retry path and handle verification outages. Also review signup errors that reveal registered addresses.                                                                                                       |
+| After password verification, require a short-lived, single-use OTP sent by email or SMS to a previously verified address or phone number before issuing the session. Limit attempts and resends.      | A second step helps when a password leaks, but delivery adds delay, cost and recovery work. Email may share the same compromised credentials and SMS is vulnerable to SIM swaps. Prefer passkeys for stronger [multi-factor authentication](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html). |
+| Review [Cloudflare DDoS protection](https://developers.cloudflare.com/ddos-protection/) and configure [rate limits](https://developers.cloudflare.com/waf/rate-limiting-rules/) per route and method. | Apply tighter limits to login, registration, OTP and charge requests than to public reads. Combine edge limits by IP with application limits by account. Monitor false positives on shared networks and keep legitimate payment retries possible with the original key.                                                                  |
 
 ### Checkout timing
 
@@ -130,12 +153,26 @@ The CI and release workflows run `pnpm test:coverage` against the full applicati
 
 The regular test target skips suites requiring external services. The separate integration command requires a disposable PostgreSQL instance on loopback port 15489 and Redis on 16389. Each backend suite creates and drops its own database. With the full local application running, `node --test apps/api/tests/http.mjs` checks the HTTP contract and actual worker using synthetic accounts. It creates persistent local test invoices. Chrome inspection is manual. CI runs the quality checks, integration suite and Compose HTTP check.
 
-## Delivery and agent review
+## How I evaluated the agents’ code
 
-[GitHub Actions](.github/workflows/ci.yml) checks branches and PRs. The [main release](.github/workflows/release.yml) publishes immutable private GHCR images and invokes the restricted Waterbase SSH wrapper. See the [production prerequisites](docs/RELEASE_SECRETS.md) before merging. The deployment target is [nexxo-payment-links.waterbase.io.vn](https://nexxo-payment-links.waterbase.io.vn). The [production check for PR #3](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435) covers release `9fc7547`. Later local changes are evaluated separately in the [acceptance report](docs/ACCEPTANCE.md).
+I checked each workstream against observable outcomes. For payments, I compared HTTP responses with the rows written by the API and worker. A successful response alone would miss a duplicate charge.
 
-Three parallel GPT-6 Luna agents owned merchant/auth, payment processing and the UI. The lead defined the API contract and schema, implemented the scheduler and integration checks, and checked the results independently. Docker exposed a JWT dependency missing from the merchant module. Browser inspection caught misaligned reconciliation IDs. Both were corrected and rechecked. Further reviews added deterministic boundary tests and late browser-session cases. See [agent logs](agent-log/) and [evaluation results](docs/ACCEPTANCE.md).
+| Risk                                 | Evaluation and pass condition                                                                                                                                                                                                                                                                                              |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Duplicate or conflicting payments    | [Payment integration tests](apps/api/tests/payment/payment.integration.spec.ts) check that retries return the original attempt and conflicting requests create no additional work. [Admission tests](apps/api/tests/payment/payment-admission.integration.spec.ts) exercise expiry races, disconnects and capacity limits. |
+| Lost work after a crash              | [Worker crash tests](apps/api/tests/payment/worker-crash.integration.spec.ts) interrupt processing after a charge or receipt. Recovery must settle the original attempt without an extra charge.                                                                                                                           |
+| Cross-merchant access or leaked data | [Invoice tests](apps/api/tests/invoice/invoice.service.spec.ts) check ownership and the six public fields. The [HTTP smoke test](apps/api/tests/http.mjs) exercises access control and background processing through the running stack.                                                                                    |
+| Broken retries in the UI             | [Browser component tests](apps/web/src/app/edge-cases.spec.tsx) simulate disconnects, timeouts and reloads. Reconnection alone must never submit a payment. An explicit resend must preserve the original key and payload.                                                                                                 |
+| Stale or unavailable cache           | [Cache tests](apps/api/tests/cache/) cover timeouts, invalid snapshots and cleanup. The [public link tests](apps/api/tests/invoice/public-payment-link.facade.spec.ts) verify that mutable state is refreshed and terminal views can be served directly.                                                                   |
 
-The candidate specified the payment boundary and retry rules. A technical resend keeps its key, while a new attempt uses a new one. The candidate also required manual refresh, a read-only reconciliation view and a separate production Redis database. These decisions guided the tests for simultaneous submissions, delayed provider results and independent logouts.
+In the [recorded cache verification run](docs/CACHE_VERIFICATION.md), 238 API tests and 74 web tests passed, including 47 cache tests in the API total. Two HTTP checks passed separately. Chrome covered all 16 combinations of two currencies, four methods and two outcomes. PostgreSQL confirmed eight successful payments and eight failed attempts with unpaid invoices. See the [acceptance report](docs/ACCEPTANCE.md) for boundary cases and screenshots.
+
+## Delivery and where I stepped in
+
+[GitHub Actions](.github/workflows/ci.yml) checks branches and PRs. The [release workflow](.github/workflows/release.yml) skips pushes to `main` that only change Markdown, MDX, `docs/`, `agent-log/` or `evidence/`. Other pushes to `main` publish private GHCR images tagged with the commit SHA and invoke the restricted Waterbase SSH wrapper. See the [release contract](docs/RELEASE_SECRETS.md) and [production verification for PR #7](https://github.com/duydlam/nexxo-payment-links/pull/7#issuecomment-7890942677).
+
+Three parallel GPT-6 Luna agents owned merchant/auth, payment processing and the UI. The lead agent coordinated the API contract and schema, implemented the scheduler and ran integration checks across the three workstreams. Docker exposed a JWT dependency missing from the merchant module. Browser inspection caught misaligned reconciliation IDs. Both were corrected and rechecked. Further reviews added deterministic boundary tests and late browser-session cases. See [agent logs](agent-log/) and [evaluation results](docs/ACCEPTANCE.md).
+
+I specified the payment boundary and retry rules. A technical resend keeps its key, while a new attempt uses a new one. I also required manual refresh, a read-only reconciliation view and a separate production Redis database. These decisions guided the tests for simultaneous submissions, delayed provider results and independent logouts.
 
 **Log correction.** The original [CI health task](agent-log/20261217-050014-ci-health-smoke.md) records fingerprint `3955ecdd`. Its current path yields `23157f72`. The original log is preserved under the repository's agent instructions.
