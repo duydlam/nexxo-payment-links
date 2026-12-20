@@ -3,7 +3,10 @@ import { BadRequestException, ConflictException, Injectable } from '@nestjs/comm
 
 import { publicLinkNotFound } from '../invoice/public-token.util';
 
-import { PaymentAdmissionService } from './admission/payment-admission.service';
+import {
+  PaymentAdmissionService,
+  type PaymentDecision,
+} from './admission/payment-admission.service';
 import type { PaymentAdmission } from './admission/payment-admission.transaction';
 import { PaymentSettlementService } from './settlement/payment-settlement.service';
 import { PAYMENT_REJECTION, PAYMENT_REJECTION_MESSAGES } from './payment.constants';
@@ -34,9 +37,14 @@ export class PaymentService {
     admission?: PaymentAdmission,
   ): Promise<PaymentView> {
     const decision = await this.admission.admit(token, key, command, receivedAt, admission);
+    return this.complete(token, decision);
+  }
+
+  async complete(token: string, decision: PaymentDecision): Promise<PaymentView> {
     if ('rejection' in decision) {
       if (decision.rejection === PAYMENT_REJECTION.INVALID_LINK) throw publicLinkNotFound();
-      await this.refresh(await this.reads.invoiceId(token));
+      if (decision.rejection !== PAYMENT_REJECTION.KEY_MISMATCH)
+        await this.refresh(await this.reads.invoiceId(token));
       throw rejectionError(decision.rejection);
     }
     if (decision.initial) return decision.initial;

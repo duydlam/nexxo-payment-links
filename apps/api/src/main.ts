@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DataSource } from 'typeorm';
+import { CacheService } from './cache/cache.service';
 import { AppModule } from './app/app.module';
 
 import { PaymentAdmissionPool } from './payment/admission/payment-admission-pool';
@@ -54,7 +55,7 @@ async function runLocalSeed(app: INestApplicationContext, clean: boolean): Promi
   )
     throw new Error('Seed requires local Compose');
   try {
-    await seed(db, clean);
+    await seed(db, clean, app.get(CacheService));
   } finally {
     await app.close();
   }

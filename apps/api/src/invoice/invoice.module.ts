@@ -1,4 +1,9 @@
 // nexxo-fp: 94c7542e
+import { CacheModule } from '../cache/cache.module';
+import { PublicPaymentLinkFacade } from './facades/public-payment-link.facade';
+import { InvoiceIdempotencyFacade } from './facades/invoice-idempotency.facade';
+import { PublicPaymentLinkCacheService } from './cache/public-payment-link-cache.service';
+import { InvoiceIdempotencyCacheService } from './cache/invoice-idempotency-cache.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -12,8 +17,16 @@ import { InvoiceRepository } from './invoice.repository';
 import { InvoiceService } from './invoice.service';
 
 @Module({
-  imports: [AuthModule, PaymentModule, TypeOrmModule.forFeature([InvoiceEntity])],
+  imports: [CacheModule, AuthModule, PaymentModule, TypeOrmModule.forFeature([InvoiceEntity])],
   controllers: [InvoiceController],
-  providers: [InvoiceRepository, InvoiceCancellationService, InvoiceService],
+  providers: [
+    PublicPaymentLinkFacade,
+    InvoiceIdempotencyFacade,
+    PublicPaymentLinkCacheService,
+    InvoiceIdempotencyCacheService,
+    InvoiceRepository,
+    InvoiceCancellationService,
+    InvoiceService,
+  ],
 })
 export class InvoiceModule {}

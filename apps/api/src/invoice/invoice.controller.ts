@@ -8,12 +8,18 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
 import { CreateInvoiceDto } from './dto/create-invoice.dto';
+import { PublicPaymentLinkFacade } from './facades/public-payment-link.facade';
+import { InvoiceIdempotencyFacade } from './facades/invoice-idempotency.facade';
 import { InvoiceService } from './invoice.service';
 import type { Invoice } from './invoice.types';
 
 @Controller()
 export class InvoiceController {
-  constructor(private readonly invoices: InvoiceService) {}
+  constructor(
+    private readonly invoices: InvoiceService,
+    private readonly checkout: PublicPaymentLinkFacade,
+    private readonly creation: InvoiceIdempotencyFacade,
+  ) {}
 
   @Get('invoices')
   @UseGuards(JwtAuthGuard)
@@ -38,7 +44,7 @@ export class InvoiceController {
     @Headers('idempotency-key') key: string | undefined,
     @Body() input: CreateInvoiceDto,
   ): Promise<Invoice> {
-    return this.invoices.create(user.sub, key, input);
+    return this.creation.create(user.sub, key, input);
   }
 
   @Post('invoices/:id/cancel')
@@ -49,6 +55,6 @@ export class InvoiceController {
 
   @Get('public/:token')
   publicInvoice(@Param('token') token: string) {
-    return this.invoices.publicInvoice(token);
+    return this.checkout.publicInvoice(token);
   }
 }

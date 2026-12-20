@@ -1,13 +1,9 @@
 // nexxo-fp: 9896959b
-import { createHash } from 'node:crypto';
+import { requestHash, payloadHash } from '../cache/idempotency.util';
 import { IsNull, type EntityManager } from 'typeorm';
 
 import { RequestKeyEntity } from './request-key.entity';
 import { lock } from './transaction-lock';
-const digest = (data: unknown) => {
-  return createHash('sha256').update(JSON.stringify(data)).digest('hex');
-};
-
 type Decision = { resultId?: string; rejection?: string };
 
 // Callers supply a fixed set of scalar fields. Normalize their order so the
@@ -17,13 +13,9 @@ export const requestKey = async (
   scope: string,
   key: string,
   payload: unknown,
-): Promise<Decision & { hash: string; mismatch: boolean }> => {
-  const hash = digest([scope, key]);
-  const body = digest(
-    payload && typeof payload === 'object'
-      ? Object.entries(payload).sort(([a], [b]) => a.localeCompare(b))
-      : payload,
-  );
+): Promise<Decision & { hash: string; payloadHash: string; mismatch: boolean }> => {
+  const hash = requestHash(scope, key);
+  const body = payloadHash(payload);
   await lock(tx, 'key:' + hash);
   const keys = tx.getRepository(RequestKeyEntity);
   await keys
@@ -40,6 +32,7 @@ export const requestKey = async (
   });
   return {
     hash,
+    payloadHash: row.payload_hash,
     mismatch: row.payload_hash !== body,
     resultId: row.result_id ?? undefined,
     rejection: row.rejection ?? undefined,

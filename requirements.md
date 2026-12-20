@@ -148,6 +148,15 @@ Mỗi sự kiện ghi lại các thông tin sau khi có liên quan:
 - Thời điểm ghi nhận.
 - Lý do thay đổi, thất bại hoặc từ chối.
 
+### 2.5. Bộ nhớ đệm Redis
+
+- Bộ nhớ đệm luôn bật cho đọc link công khai và gửi lại yêu cầu tạo invoice hoặc thanh toán. Không thêm cờ bật tắt, phiên bản khóa, khóa chống dồn truy vấn hoặc giới hạn tần suất đăng nhập.
+- PostgreSQL quyết định trạng thái và quyền thanh toán. Link công khai chỉ lưu tên merchant, mô tả, số tiền, loại tiền và hạn thanh toán bất biến trong 7 ngày. Trạng thái cuối paid, cancelled, expired được lưu cùng năm trường đó trong 7 ngày. Trạng thái unpaid và pending luôn được đọc trực tiếp sau khi xử lý cập nhật theo quy tắc hiện có.
+- Chỉ link đúng định dạng nhưng không tồn tại mới được lưu kết quả không tìm thấy trong 30 giây. Không lưu lỗi kỹ thuật hoặc link sai định dạng.
+- Tạo invoice dùng phạm vi merchant. Thanh toán dùng phạm vi toàn hệ thống. Snapshot gửi lại có thời hạn 24 giờ, gồm payloadHash, resultId và rejection. Kết quả thanh toán luôn phản ánh trạng thái hiện tại của attempt. Chỉ lưu quyết định đã commit. Giữ snapshot thanh toán đã chấp nhận khi chờ phản hồi bị timeout.
+- Khi Redis lỗi hoặc quá thời gian chờ 50 ms, xử lý qua PostgreSQL. Bản ghi cache không hợp lệ bị loại và yêu cầu quay về PostgreSQL. Mỗi TTL cố định từ lúc ghi, không gia hạn khi đọc. Lỗi ghi cache không làm thất bại giao dịch đã commit. Lỗi ghi audit khi xử lý cache hit phải trả 503. Key trùng nhưng nội dung khác trả 409 và giữ nguyên snapshot.
+- Trước khi xóa dữ liệu thử nghiệm có liên quan, chỉ xóa các khóa thuộc phạm vi đó và xác nhận xóa thành công. Nếu không xác nhận được thì dừng thao tác xóa PostgreSQL. Kiểm tra lại sau khi xóa để xử lý các lần ghi cache đến muộn. Không dùng lệnh xóa toàn bộ Redis.
+
 ## 3. Tiêu chí nghiệm thu (Acceptance criteria)
 
 ### 3.1. Từ đăng ký đến khi nhận thanh toán

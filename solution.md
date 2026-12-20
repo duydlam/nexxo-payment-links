@@ -25,14 +25,14 @@ Ba câu hỏi cần được trả lời độc lập trong mọi luồng:
 | Tổ chức backend | API và worker dùng chung codebase NestJS và Docker image. Mỗi process chạy trong một Deployment K3s riêng. | Hai Deployment cho phép thay đổi số replica độc lập. Khi phát hành phải kiểm tra cả hai vai trò và khả năng xử lý job từ phiên bản trước. |
 | Kết quả mock    | Một lịch BullMQ trên Redis kích hoạt worker đọc các công việc đến hạn trong Outbox của PostgreSQL.         | Lịch dùng chung giúp số job BullMQ độc lập với số attempt. Thời điểm nhận kết quả phụ thuộc vào nhịp quét và tải của worker.              |
 | Đọc trạng thái  | Người trả và merchant bấm **Làm mới** để lấy trạng thái hiện tại.                                          | FE không gửi truy vấn định kỳ. Trạng thái đang hiển thị có thể cũ cho đến khi người dùng bấm nút hoặc mở lại trang.                       |
-| Dữ liệu nóng    | PostgreSQL quyết định quyền thanh toán. Redis quản lý phiên có hạn và giới hạn tần suất đăng nhập.         | Cache trạng thái invoice có thể trả dữ liệu cũ ngay sau hủy hoặc thanh toán. Chưa có căn cứ về tải để chấp nhận độ trễ này.               |
+| Dữ liệu nóng    | PostgreSQL quyết định quyền thanh toán. Redis lưu phiên và các snapshot có thời hạn.                       | Chỉ lưu dữ liệu công khai bất biến hoặc trạng thái cuối. Trạng thái đang thay đổi luôn được đọc từ PostgreSQL.                            |
 
 ### Phân công trách nhiệm trong nền tảng hiện có
 
 - **React, MUI, Axios** đảm nhiệm ba màn hình nghiệp vụ gồm danh sách và tạo invoice, trang thanh toán công khai, danh sách đối soát chỉ đọc. Các màn hình tài khoản dùng chung phiên merchant.
 - **NestJS** tách trách nhiệm xác thực merchant, quản lý invoice, xử lý attempt và mô phỏng provider. Quy tắc chuyển trạng thái tập trung tại cùng một nơi cho cả yêu cầu HTTP và tác vụ nền.
 - **PostgreSQL qua TypeORM** lưu dữ liệu nghiệp vụ, việc cần xử lý sau và bằng chứng truy vết. Khi triển khai sau này cần tính đến việc dự án đang tắt tự đồng bộ schema và tự chạy migration. [Cấu hình API](apps/api/src/app/app.module.ts)
-- **Redis** lưu phiên merchant và hàng đợi BullMQ. Nếu Redis mất dữ liệu, merchant có thể cần đăng nhập lại. PostgreSQL giữ trạng thái tiền, idempotency key và thông tin cần để khôi phục việc chưa hoàn tất. Readiness hiện kiểm tra cả Redis nên sự cố Redis vẫn có thể ảnh hưởng khả năng truy cập toàn API. [Nền tảng hiện có](README.md)
+- **Redis** lưu phiên merchant, hàng đợi BullMQ và bộ nhớ đệm có thời hạn cho link công khai và quyết định gửi lại. Nếu Redis mất dữ liệu, merchant có thể cần đăng nhập lại. PostgreSQL giữ trạng thái tiền, idempotency key và thông tin cần để khôi phục việc chưa hoàn tất. Readiness hiện kiểm tra cả Redis nên sự cố Redis vẫn có thể ảnh hưởng khả năng truy cập toàn API. [Nền tảng hiện có](README.md)
 
 ### Triển khai API và worker trên K3s — đã chốt
 
@@ -200,6 +200,24 @@ FE tạo một key cho mỗi ý định. Với cả tạo invoice và thanh toá
 | Cùng key thanh toán, cùng nội dung         | Cùng attempt, cùng `pending` trong thời gian chờ. Nhiều lần gọi kỹ thuật tới mock provider vẫn chỉ tạo một lần charge.        |
 | Khác key trên một invoice                  | B bị từ chối ngay khi A đang xử lý. Không xếp B chờ A thất bại. Nếu còn hạn, người trả phải chủ động bắt đầu lại với key mới. |
 | Hủy và thanh toán                          | Hủy trước thì không có attempt. Thanh toán trước thì merchant không hủy được.                                                 |
+
+### Bộ nhớ đệm cho link và quyết định gửi lại — đã chốt
+
+**Hạ tầng.** CacheModule dùng một client Redis riêng với cùng cấu hình kết nối, DB 1 trong production và tiền tố ứng dụng. Các facade của invoice, link công khai và thanh toán giữ riêng ranh giới nghiệp vụ. Cache luôn bật. Client không xếp lệnh khi mất kết nối, không thử lại lệnh và giới hạn đọc ghi ở 50 ms. Kết nối lại diễn ra trong nền. Khi đọc lỗi, đi ngay tới PostgreSQL. Ghi cache sau commit được thực hiện không chờ kết quả. Log có cấu trúc chỉ ghi loại thao tác, thời gian, kết quả và lý do an toàn, không ghi token hoặc key gốc.
+
+**Link công khai.** Băm SHA-256 token thô để tạo ba khóa theo thứ tự terminal, immutable, negative. Một MGET đọc cả ba khóa. Ưu tiên bản terminal hợp lệ, tiếp theo là immutable, sau cùng là negative. Nếu mục được ưu tiên bị sai cấu trúc, xóa mục đó theo khả năng và đọc đầy đủ từ PostgreSQL. Snapshot chỉ chấp nhận đúng các trường đã định nghĩa và giá trị hợp lệ. Bỏ qua các khóa ưu tiên thấp hơn khi đã có kết quả hợp lệ.
+
+- Terminal giữ đúng sáu trường, chỉ nhận paid, cancelled hoặc expired và có TTL 7 ngày. Hit trả trực tiếp mà không truy cập PostgreSQL.
+- Immutable giữ năm trường merchantName, description, amount, currency, expiresAt trong 7 ngày. Hit tìm ID theo token, gọi refresh để giữ cơ chế phục hồi hiện có, sau đó đọc riêng trạng thái theo ID và token. Khi trạng thái kết thúc, ghi terminal. Khi vẫn unpaid hoặc pending, không ghi lại immutable và không kéo dài TTL.
+- Negative chỉ lưu token hợp lệ không có invoice trong 30 giây. Token sai định dạng được từ chối trước khi đọc cache. Nếu ID hoặc trạng thái không còn tồn tại, loại immutable rồi thực hiện đường đọc đầy đủ. Lỗi cơ sở dữ liệu không tạo negative.
+
+**Gửi lại yêu cầu.** Snapshot 24 giờ chỉ chứa payloadHash, resultId và rejection. Kiểm tra cấu trúc và giá trị trước khi dùng. Invoice được phân phạm vi theo merchant và key; payment dùng key toàn hệ thống. Với payment, giữ mốc receivedAt và thực hiện bước tiếp nhận trước khi tra cache. Hit hợp lệ bỏ qua tra request_keys và khóa idempotency, đồng thời vẫn kiểm tra quyền, bản ghi đích và ghi audit. Khi ghi audit thất bại, trả 503. Payload khác trả 409, giữ nguyên snapshot. Nếu bản ghi đích không còn, loại snapshot và quay về xử lý PostgreSQL. Nếu kết quả vẫn thiếu sau đường xử lý chính, báo lỗi nhất quán dữ liệu.
+
+Chỉ ghi kết quả đã commit, gồm kết quả được chấp nhận hoặc từ chối nghiệp vụ đã lưu. Replay trả trạng thái thực tế của invoice hoặc attempt. Lỗi kỹ thuật không được lưu. Timeout khi chờ phản hồi không xóa quyết định payment đã chấp nhận. Khi cache trượt hoặc hỏng, transaction và khóa hiện có trong PostgreSQL bảo vệ tính nhất quán.
+
+**Dọn dữ liệu.** Xóa đúng các khóa cache của dữ liệu trong phạm vi trước khi xóa PostgreSQL và xác nhận kết quả. Không xóa dữ liệu nếu Redis không xác nhận được. Kiểm tra lại sau khi xóa để dọn các lần ghi đến muộn. Không dùng FLUSHDB hoặc FLUSHALL.
+
+**Điều kiện phát hành.** ACL DRYRUN trên production đã từ chối MGET. Cần cấp quyền MGET cho đúng tài khoản và xác minh lại trước khi triển khai. Chưa thực hiện thay đổi trên VPS trong phạm vi công việc này.
 
 ## 6. Mock provider, hạn link và timeout
 
