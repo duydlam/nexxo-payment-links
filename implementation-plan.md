@@ -211,6 +211,8 @@ Các dòng dưới đây ghi nhận [kết quả local](docs/ACCEPTANCE.md#local
 - [x] **P2 · T06, T17, AC-13, AC-32.** [Test checkout](apps/web/src/app/checkout-time.spec.tsx) và Chrome với đồng hồ lệch hai chiều, qua hạn khi tab mở, giữ pending, thử gửi lại và làm mới thủ công.
 - [x] **P3 · T29–T30, AC-24, AC-45.** Cập nhật tài liệu và liên kết [proof production PR #3](https://github.com/duydlam/nexxo-payment-links/pull/3#issuecomment-7881279435), giữ riêng kết quả PR #2.
 
+- [x] **T17, T19 · Khôi phục tab.** [Chrome local](docs/ACCEPTANCE.md#checkout-after-a-suspended-tab) kiểm tra tab bị đóng băng, đồng hồ tạm dừng, mất mạng, mở lại trước hạn và pending qua hạn. [Test FE](apps/web/src/app/checkout-time.spec.tsx) kiểm tra sự kiện trùng, chặn charge khi xác minh và giữ nguyên key khi thử gửi lại.
+
 ## Đối chiếu nghiệm thu
 
 Dùng [nội dung từng AC](requirements.md#L151) làm kết quả mong đợi. Mỗi dòng có một nơi tổng hợp bằng chứng. Ghi tên test hoặc thao tác, môi trường, kết quả thực tế và đường dẫn bằng chứng đã loại dữ liệu nhạy cảm.

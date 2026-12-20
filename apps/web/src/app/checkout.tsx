@@ -1,6 +1,6 @@
 // nexxo-fp: 5621d30d
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -46,6 +46,7 @@ const maxTimeout = 2_147_483_647;
 type InvoiceSnapshot = {
   invoice: PublicInvoice;
   receivedAt: number;
+  wallTime: number;
   deadline: number | null;
 };
 
@@ -59,7 +60,14 @@ function snapshotInvoice(invoice: PublicInvoice, serverTime: unknown): InvoiceSn
     Number.isSafeInteger(serverMillis) && serverMillis > 0 && Number.isFinite(expiresAt)
       ? receivedAt + Math.max(0, expiresAt - serverMillis)
       : null;
-  return { invoice, receivedAt, deadline };
+  return { invoice, receivedAt, wallTime: Date.now(), deadline };
+}
+
+// A suspended device can pause performance.now(). A wall-clock jump is only
+// a reason to ask the server, never evidence that a link has expired.
+function clockNeedsSync(snapshot: InvoiceSnapshot) {
+  const elapsed = performance.now() - snapshot.receivedAt;
+  return Date.now() - snapshot.wallTime - elapsed > 1_000;
 }
 
 export function Checkout({ token }: { token: string }) {
@@ -105,8 +113,51 @@ export function Checkout({ token }: { token: string }) {
     };
   }, [token, acceptInvoice]);
 
+  const refreshing = useRef(false);
+  const refresh = useCallback(
+    async (checkClock = false) => {
+      if (busy || refreshing.current) return;
+      refreshing.current = true;
+      setBusy(true);
+      setError('');
+      setFailure(false);
+      try {
+        if (reference) {
+          const { data, headers } = await publicApi.get<ChargeResult>(
+            `/public/${token}/attempts/${encodeURIComponent(reference)}`,
+          );
+          acceptInvoice(data.invoice, headers?.['x-server-time']);
+          if (data.status !== 'pending') {
+            setReference(null);
+            if (
+              data.status === 'failed' &&
+              (data.invoice.status === 'unpaid' || data.invoice.status === 'expired')
+            )
+              setFailure(true);
+          }
+        } else {
+          const { data, headers } = await publicApi.get<PublicInvoice>(`/public/${token}`);
+          acceptInvoice(data, headers?.['x-server-time']);
+          setConflictNeedsRefresh(false);
+          if (['paid', 'cancelled', 'expired'].includes(data.status)) {
+            setUnconfirmed(null);
+            setReference(null);
+          }
+        }
+      } catch (caught) {
+        if (checkClock) setConflictNeedsRefresh(true);
+        setError(errorMessage(caught));
+      } finally {
+        refreshing.current = false;
+        setBusy(false);
+      }
+    },
+    [acceptInvoice, busy, reference, token],
+  );
+
   useEffect(() => {
-    if (!snapshot || snapshot.invoice.status !== 'unpaid' || snapshot.deadline === null) return;
+    if (busy || !snapshot || snapshot.invoice.status !== 'unpaid' || snapshot.deadline === null)
+      return;
     const deadline = snapshot.deadline;
     let timer: ReturnType<typeof setTimeout> | undefined;
     function checkDeadline() {
@@ -119,55 +170,45 @@ export function Checkout({ token }: { token: string }) {
       }
     }
     checkDeadline();
-    document.addEventListener('visibilitychange', checkDeadline);
-    window.addEventListener('focus', checkDeadline);
+    function onReturn() {
+      if (
+        snapshot &&
+        !unconfirmed &&
+        !conflictNeedsRefresh &&
+        !reference &&
+        performance.now() < deadline &&
+        clockNeedsSync(snapshot)
+      ) {
+        void refresh(true);
+        return;
+      }
+      checkDeadline();
+    }
+    function onVisible() {
+      if (document.visibilityState === 'visible') onReturn();
+    }
+    document.addEventListener('visibilitychange', onVisible);
+    document.addEventListener('resume', onReturn);
+    window.addEventListener('pageshow', onReturn);
+    window.addEventListener('focus', onReturn);
     return () => {
       clearTimeout(timer);
-      document.removeEventListener('visibilitychange', checkDeadline);
-      window.removeEventListener('focus', checkDeadline);
+      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('resume', onReturn);
+      window.removeEventListener('pageshow', onReturn);
+      window.removeEventListener('focus', onReturn);
     };
-  }, [snapshot]);
-
-  async function refresh() {
-    if (busy) return;
-    setBusy(true);
-    setError('');
-    setFailure(false);
-    try {
-      if (reference) {
-        const { data, headers } = await publicApi.get<ChargeResult>(
-          `/public/${token}/attempts/${encodeURIComponent(reference)}`,
-        );
-        acceptInvoice(data.invoice, headers?.['x-server-time']);
-        if (data.status !== 'pending') {
-          setReference(null);
-          if (
-            data.status === 'failed' &&
-            (data.invoice.status === 'unpaid' || data.invoice.status === 'expired')
-          )
-            setFailure(true);
-        }
-      } else {
-        const { data, headers } = await publicApi.get<PublicInvoice>(`/public/${token}`);
-        acceptInvoice(data, headers?.['x-server-time']);
-        setConflictNeedsRefresh(false);
-        if (['paid', 'cancelled', 'expired'].includes(data.status)) {
-          setUnconfirmed(null);
-          setReference(null);
-        }
-      }
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setBusy(false);
-    }
-  }
+  }, [snapshot, busy, conflictNeedsRefresh, reference, refresh, unconfirmed]);
 
   async function charge(request: { key: string; input: ChargeInput }) {
-    if (busy) return;
+    if (busy || refreshing.current) return;
     // A throttled timer may run after a click in a background tab. Recheck before a new charge.
     if (!unconfirmed && snapshot?.deadline != null && performance.now() >= snapshot.deadline) {
       setElapsedSnapshot(snapshot);
+      return;
+    }
+    if (!unconfirmed && snapshot?.deadline != null && clockNeedsSync(snapshot)) {
+      await refresh(true);
       return;
     }
     setBusy(true);
