@@ -231,3 +231,13 @@ Dùng [nội dung từng AC](requirements.md#L151) làm kết quả mong đợi.
 | AC-43                                    | T25, T26, T28                               | Kiểm tra UI, bảy nhóm thông tin và phân quyền với seed local trên Chrome                     |
 | AC-23, AC-44                             | T08, T20, T22, T23, T24, T25, T27           | Lịch sử mọi thay đổi, retry và từ chối                                                       |
 | AC-24, AC-45                             | T27, T28, T29, T30                          | Kiểm tra local, ảnh hoặc video trên PR trước merge, luồng chính sau deploy và hồ sơ bàn giao |
+
+## Bổ sung bộ nhớ đệm Redis
+
+- [x] Tách CacheModule và client Redis riêng, dùng cấu hình kết nối chung, DB 1 production và tiền tố ứng dụng. Giữ timeout 50 ms, không xếp lệnh khi mất kết nối, không thử lại lệnh, kết nối lại trong nền và log an toàn.
+- [x] Thêm facade đọc link công khai. Kiểm tra ba khóa bằng một MGET theo thứ tự terminal, immutable, negative. Kiểm tra snapshot, loại mục sai và chuyển về PostgreSQL. Dùng TTL cố định 7 ngày và 30 giây. Chỉ đọc trạng thái hiện tại sau refresh cho immutable, ghi terminal khi đủ điều kiện.
+- [x] Thêm facade gửi lại tạo invoice và thanh toán theo đúng phạm vi key. Lưu snapshot đã commit trong 24 giờ, giữ receivedAt và bước tiếp nhận. Kiểm tra payload, bản ghi đích và audit khi hit. Bảo đảm 409 khi khác nội dung, 503 khi audit lỗi và trạng thái replay hiện tại. Giữ quyết định đã chấp nhận khi timeout.
+- [x] Thêm dọn cache theo phạm vi trước khi xóa PostgreSQL. Dừng nếu không xác nhận được việc xóa và kiểm tra lại sau đó để xử lý ghi đến muộn. Không dùng lệnh xóa toàn bộ Redis.
+- [x] Chạy unit tests cho hit, miss, dữ liệu sai, lỗi Redis, replay, xung đột và audit. Chạy lại bộ regression hiện có. Không bổ sung integration suite mới cho cache.
+- [ ] Trước khi deploy, xác minh ACL production cho MGET. ACL DRYRUN hiện từ chối lệnh này. Cấp quyền phù hợp và kiểm tra lại qua quy trình vận hành.
+- [ ] Deploy và kiểm tra sau phát hành khi điều kiện ACL đã đạt. Chưa thay đổi VPS trong công việc này.

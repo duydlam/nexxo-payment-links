@@ -70,9 +70,11 @@ TypeORM repositories use the active transaction's manager for locked work. Postg
 
 ### Sign-in and trade-offs
 
-API sessions and BullMQ use the same Redis logical database. Production defaults to DB 1 and development to DB 0. Set `REDIS_DB` to override both processes together. The Redis account needs `SELECT` for nonzero databases. Retain the application key prefix for ACL isolation and drain or migrate active sessions before changing databases.
+API sessions, business cache and BullMQ use the same Redis logical database. Production defaults to DB 1 and development to DB 0. Set `REDIS_DB` to override both processes together. The Redis account needs `SELECT` for nonzero databases. Retain the application key prefix for ACL isolation and drain or migrate active sessions before changing databases.
 
-Registration prepares a session for a new random merchant ID before attempting the unique account insert. The client receives the bearer only after that insert succeeds. A failed insert triggers session deletion. If Redis is unreachable during cleanup, the unpublished entry expires at the JWT deadline. No database transaction waits for Redis.
+The business cache has its own Redis connection. Public reads use one MGET for a complete terminal view, immutable fields or a short-lived negative result, in that order. Mutable status always comes from PostgreSQL. A committed idempotency snapshot can skip the request-key lookup, while PostgreSQL still owns payment admission, state transitions and audit. Cache errors fall back to PostgreSQL. Cleanup requires Redis and purges only the selected fixtures. [Local proof and deployment prerequisites](docs/CACHE_VERIFICATION.md).
+
+Registration prepares a session for a new random merchant ID before attempting the unique account insert. The client receives the bearer only after that insert succeeds. A failed insert triggers session deletion. If Redis is unreachable during cleanup, the unpublished entry expires at the JWT deadline. Registration does not wait on Redis inside its database transaction.
 
 Email and password keep the exercise self-contained. The API hashes passwords with Argon2id and a per-password salt. Signed JWTs carry a merchant and session ID. Redis allows only live sessions until JWT expiry. Logout removes the current session immediately. Other devices keep independent sessions. There is no refresh token.
 
@@ -88,17 +90,21 @@ The checkout uses the API response header `X-Server-Time` and elapsed browser ti
 
 Nest loads dotenv configuration through ConfigModule. Vite loads the web settings at build time. Compose supplies defaults and accepts overrides from the shell or a local `.env`. Use the tracked example files as templates. Keep private configuration out of Git. Restart with `docker compose up -d --build` after edits.
 
-| Setting                                    |   Default | Effect                                      |
-| ------------------------------------------ | --------: | ------------------------------------------- |
-| PAYMENT_LINK_TTL_MS                        |    600000 | Lifetime of new invoices                    |
-| MOCK_PROVIDER_DELAY_MS                     |      5000 | Earliest delivery for new attempts          |
-| PAYMENT_TIMEOUT_MS                         |     30000 | Exclusive success deadline for new attempts |
-| PAYMENT_SCAN_INTERVAL_MS                   |      5000 | Recurring worker interval                   |
-| OUTBOX_LEASE_MS                            |     15000 | Claim lifetime                              |
-| OUTBOX_MAX_RETRIES                         |         3 | Technical retries including crash takeovers |
-| OUTBOX_BACKOFF_MS / OUTBOX_BACKOFF_FACTOR  |  5000 / 2 | Initial backoff and multiplier              |
-| OUTBOX_MAX_RECOVERIES / OUTBOX_RECOVERY_MS | 3 / 60000 | Recovery budget and delay                   |
-| JWT_TTL_SECONDS                            |      3600 | Session lifetime                            |
+| Setting                                        |   Default | Effect                                      |
+| ---------------------------------------------- | --------: | ------------------------------------------- |
+| PAYMENT_LINK_TTL_MS                            |    600000 | Lifetime of new invoices                    |
+| MOCK_PROVIDER_DELAY_MS                         |      5000 | Earliest delivery for new attempts          |
+| PAYMENT_TIMEOUT_MS                             |     30000 | Exclusive success deadline for new attempts |
+| PAYMENT_SCAN_INTERVAL_MS                       |      5000 | Recurring worker interval                   |
+| OUTBOX_LEASE_MS                                |     15000 | Claim lifetime                              |
+| OUTBOX_MAX_RETRIES                             |         3 | Technical retries including crash takeovers |
+| OUTBOX_BACKOFF_MS / OUTBOX_BACKOFF_FACTOR      |  5000 / 2 | Initial backoff and multiplier              |
+| OUTBOX_MAX_RECOVERIES / OUTBOX_RECOVERY_MS     | 3 / 60000 | Recovery budget and delay                   |
+| PUBLIC_PAYMENT_LINK_CACHE_TTL_SECONDS          |    604800 | Immutable and terminal view TTL             |
+| PUBLIC_PAYMENT_LINK_NEGATIVE_CACHE_TTL_SECONDS |        30 | Missing public link TTL                     |
+| IDEMPOTENCY_CACHE_TTL_SECONDS                  |     86400 | Committed request decision TTL              |
+| REDIS_CACHE_TIMEOUT_MS                         |        50 | Business cache read/write deadline          |
+| JWT_TTL_SECONDS                                |      3600 | Session lifetime                            |
 
 To exercise late success, set `MOCK_PROVIDER_DELAY_MS=40000` with the default timeout and restart. Create a new payment and choose success. Refresh after 30 seconds and check reconciliation after the delayed delivery. Restore the defaults afterwards. Existing invoices and attempts retain their original times.
 

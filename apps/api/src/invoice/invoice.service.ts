@@ -1,5 +1,13 @@
 // nexxo-fp: 9c7fa4ac
-import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+  Logger,
+} from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import { AUDIT_EVENT } from '../audit/audit.constants';
@@ -41,8 +49,7 @@ export class InvoiceService {
 
   async get(merchantId: string, id: string): Promise<Invoice> {
     await this.invoices.assertOwned(this.db.manager, merchantId, id);
-    await this.payments.refresh(id);
-    return this.invoices.owned(this.db.manager, merchantId, id);
+    return this.currentInvoice(merchantId, id);
   }
 
   private async rejectCreate(merchantId: string, reason: string): Promise<never> {
@@ -59,17 +66,60 @@ export class InvoiceService {
     key: string | undefined,
     input: CreateInvoiceDto,
   ): Promise<Invoice> {
+    const request = await this.prepareCreate(merchantId, key, input);
+    const id = await this.createPrepared(merchantId, request.key, request.payload);
+    return this.currentInvoice(merchantId, id);
+  }
+
+  async prepareCreate(merchantId: string, key: string | undefined, input: CreateInvoiceDto) {
     if (!key?.trim()) return this.rejectCreate(merchantId, INVOICE_ERROR.MISSING_IDEMPOTENCY_KEY);
     const normalized = normalizeInvoiceAmount(input.amount);
     if (normalized.exceedsLimit)
       return this.rejectCreate(merchantId, INVOICE_ERROR.AMOUNT_TOO_LARGE);
     const amount = normalized.amount;
     const payload = { amount, currency: input.currency, description: input.description.trim() };
+    return { key, payload };
+  }
+
+  async createPrepared(
+    merchantId: string,
+    key: string,
+    payload: CreateInvoiceDto,
+  ): Promise<string> {
     const decision = await this.db.transaction((tx) =>
       this.createOnce(tx, merchantId, key, payload),
     );
     if ('error' in decision) throw new ConflictException(decision.error);
-    return this.get(merchantId, decision.id);
+    return decision.id;
+  }
+
+  async currentInvoice(merchantId: string, id: string): Promise<Invoice> {
+    await this.payments.refresh(id);
+    return this.invoices.owned(this.db.manager, merchantId, id);
+  }
+
+  async verifyResult(merchantId: string, id: string, manager = this.db.manager) {
+    try {
+      await this.invoices.assertOwned(manager, merchantId, id);
+      return true;
+    } catch (error) {
+      if (error instanceof NotFoundException) return false;
+      throw error;
+    }
+  }
+
+  recordCreateDecision(merchantId: string, id: string | null, manager = this.db.manager) {
+    return id
+      ? audit(manager, AUDIT_EVENT.INVOICE_CREATE_RETRY, {
+          merchantId,
+          invoiceId: id,
+          details: { actor: 'merchant' },
+        })
+      : audit(manager, AUDIT_EVENT.INVOICE_CREATE_REJECTED, {
+          merchantId,
+          reason: INVOICE_ERROR.IDEMPOTENCY_MISMATCH,
+          details: { actor: 'merchant' },
+        });
   }
 
   private async createOnce(
@@ -80,22 +130,18 @@ export class InvoiceService {
   ): Promise<{ id: string } | { error: string }> {
     const request = await requestKey(tx, 'invoice:' + merchantId, key, payload);
     if (request.mismatch) {
-      await audit(tx, AUDIT_EVENT.INVOICE_CREATE_REJECTED, {
-        merchantId,
-        reason: INVOICE_ERROR.IDEMPOTENCY_MISMATCH,
-        details: { actor: 'merchant' },
-      });
+      await this.recordCreateDecision(merchantId, null, tx);
       return { error: INVOICE_ERROR.IDEMPOTENCY_MISMATCH };
     }
     if (request.resultId) {
-      await audit(tx, AUDIT_EVENT.INVOICE_CREATE_RETRY, {
-        merchantId,
-        invoiceId: request.resultId,
-        details: { actor: 'merchant' },
-      });
+      if (!(await this.verifyResult(merchantId, request.resultId, tx))) {
+        Logger.error('Missing invoice for committed request', 'InvoiceService');
+        throw new InternalServerErrorException('Inconsistent invoice decision');
+      }
+      await this.recordCreateDecision(merchantId, request.resultId, tx);
       return { id: request.resultId };
     }
-
+    if (request.rejection) throw new InternalServerErrorException('Unexpected invoice rejection');
     return this.insertInvoice(tx, merchantId, request.hash, payload);
   }
 

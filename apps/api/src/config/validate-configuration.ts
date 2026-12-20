@@ -1,9 +1,11 @@
 // nexxo-fp: f9ba42b7
+import { validateCacheSettings } from '../cache/cache-settings';
 import { JWT_TTL_CONFIG_KEY } from '../auth/auth.constants';
 import { settings } from './payment-settings';
 
 export function validateConfiguration(values: Record<string, unknown>) {
   settings(values);
+  validateCacheSettings(values);
   for (const name of ['PORT', 'DB_PORT', 'REDIS_PORT', JWT_TTL_CONFIG_KEY, 'REDIS_DB']) {
     const raw = values[name];
     if (raw === undefined) continue;

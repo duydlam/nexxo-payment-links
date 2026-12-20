@@ -166,6 +166,14 @@ export const lockInvoice = async (tx: EntityManager, invoiceId: string) => {
   });
 };
 
+export const paymentAttemptForInvoice = async (
+  tx: EntityManager,
+  id: string,
+  invoiceId: string,
+): Promise<boolean> => {
+  return tx.getRepository(PaymentAttemptEntity).exists({ where: { id, invoice_id: invoiceId } });
+};
+
 export const overlappingAttempt = async (
   tx: EntityManager,
   invoiceId: string,

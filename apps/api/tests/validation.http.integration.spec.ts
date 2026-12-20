@@ -1,4 +1,12 @@
 // nexxo-fp: df6ee5f4
+import { CacheService } from '../src/cache/cache.service';
+import { PublicPaymentLinkFacade } from '../src/invoice/facades/public-payment-link.facade';
+import { InvoiceIdempotencyFacade } from '../src/invoice/facades/invoice-idempotency.facade';
+import { PublicPaymentLinkCacheService } from '../src/invoice/cache/public-payment-link-cache.service';
+import { InvoiceIdempotencyCacheService } from '../src/invoice/cache/invoice-idempotency-cache.service';
+import { PaymentIdempotencyFacade } from '../src/payment/facades/payment-idempotency.facade';
+import { PaymentCacheService } from '../src/payment/cache/payment-cache.service';
+import { IdempotencyCacheService } from '../src/cache/idempotency-cache.service';
 import { paymentSettings, settings } from '../src/config/payment-settings';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { MerchantRepository } from '../src/merchant/repositories/merchant.repository';
@@ -56,6 +64,23 @@ integration('validation rejection HTTP audit', () => {
     const testingModule = await Test.createTestingModule({
       controllers: [ReconciliationController, AuthController, InvoiceController, PaymentController],
       providers: [
+        PublicPaymentLinkFacade,
+        InvoiceIdempotencyFacade,
+        PublicPaymentLinkCacheService,
+        InvoiceIdempotencyCacheService,
+        PaymentIdempotencyFacade,
+        PaymentCacheService,
+        IdempotencyCacheService,
+        {
+          provide: CacheService,
+          useValue: {
+            get: async () => null,
+            mget: async () => [null, null, null],
+            set: () => undefined,
+            evict: async () => undefined,
+          },
+        },
+
         { provide: paymentSettings.KEY, useFactory: () => settings() },
         ReconciliationRepository,
         { provide: DataSource, useValue: db },

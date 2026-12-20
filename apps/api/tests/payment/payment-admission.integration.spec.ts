@@ -1,6 +1,9 @@
 // nexxo-fp: 0f349e1a
 import { Test } from '@nestjs/testing';
 import { request } from 'node:http';
+import { PaymentIdempotencyFacade } from '../../src/payment/facades/payment-idempotency.facade';
+import { PaymentCacheService } from '../../src/payment/cache/payment-cache.service';
+import { PaymentAdmissionService } from '../../src/payment/admission/payment-admission.service';
 import { PaymentController } from '../../src/payment/payment.controller';
 import { paymentAdmissionMiddleware } from '../../src/payment/admission/payment-admission.middleware';
 import { type INestApplication, ValidationPipe, ServiceUnavailableException } from '@nestjs/common';
@@ -34,7 +37,15 @@ integration('payment admission with independent pools', () => {
     replica = testPayments(db, new MockProviderService(db));
     const moduleRef = await Test.createTestingModule({
       controllers: [PaymentController],
-      providers: [{ provide: PaymentService, useValue: payments }],
+      providers: [
+        { provide: PaymentService, useValue: payments },
+        PaymentIdempotencyFacade,
+        { provide: PaymentAdmissionService, useValue: new PaymentAdmissionService(intake) },
+        {
+          provide: PaymentCacheService,
+          useValue: { read: async () => null, write: () => undefined },
+        },
+      ],
     }).compile();
     http = moduleRef.createNestApplication({ logger: false });
     http.use(paymentAdmissionMiddleware(intake, main));

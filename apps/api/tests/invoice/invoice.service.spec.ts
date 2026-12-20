@@ -14,6 +14,8 @@ import { InvoiceRepository } from '../../src/invoice/invoice.repository';
 import { ReconciliationRepository } from '../../src/reconciliation/reconciliation.repository';
 import { seed } from '../../src/scripts/seed-local';
 
+const fixtureCache = { purge: async () => undefined, timeoutMs: 1 };
+
 describe('invoice input validation', () => {
   it('requires a nonblank description within 255 characters and integer minor units', async () => {
     const valid = { amount: '125', currency: 'USD', description: 'x'.repeat(255) };
@@ -206,8 +208,8 @@ integration('merchant invoices and reconciliation', () => {
   });
 
   it('seeds read-only reconciliation twice and cleans only owned rows, preserving user invoices', async () => {
-    await seed(db, false);
-    await seed(db, false);
+    await seed(db, false, fixtureCache);
+    await seed(db, false, fixtureCache);
     const [{ id }] = await db.query("SELECT id FROM merchants WHERE email='seed@example.test'");
     const rows = (await reads.forMerchant(id)).items;
     expect(rows).toHaveLength(2);
@@ -230,21 +232,23 @@ integration('merchant invoices and reconciliation', () => {
     }
     expect((await reads.forMerchant(b)).items).toEqual([]);
     const userInvoice = await merchant.create(id, 'user-created', input);
-    await seed(db, true);
-    await seed(db, true);
+    await seed(db, true, fixtureCache);
+    await seed(db, true, fixtureCache);
     expect((await reads.forMerchant(id)).items).toEqual([]);
     expect((await merchant.get(id, userInvoice.id)).id).toBe(userInvoice.id);
-    await seed(db, false);
+    await seed(db, false, fixtureCache);
     expect((await reads.forMerchant(id)).items).toHaveLength(2);
-    await seed(db, true);
+    await seed(db, true, fixtureCache);
     expect((await merchant.get(id, userInvoice.id)).id).toBe(userInvoice.id);
   });
 
   it('refuses to overwrite or remove a non-seed account', async () => {
     await db.query("DELETE FROM audit_events WHERE event='LOCAL_SEED_MARKER'");
     // The seed account is now unmarked and has a user invoice, so it must remain untouched.
-    await expect(seed(db, false)).rejects.toThrow('Local seed email is already in use');
-    await seed(db, true);
+    await expect(seed(db, false, fixtureCache)).rejects.toThrow(
+      'Local seed email is already in use',
+    );
+    await seed(db, true, fixtureCache);
     const [{ count }] = await db.query(
       "SELECT count(*) FROM merchants WHERE email='seed@example.test'",
     );

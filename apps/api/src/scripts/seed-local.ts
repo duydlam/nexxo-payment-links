@@ -3,6 +3,12 @@ import { hash } from '@node-rs/argon2';
 import { randomUUID } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 
+import {
+  cleanWithCache,
+  fixtureCacheKeys,
+  verifyCleanup,
+  type CleanupCache,
+} from './cache-cleanup';
 import { audit } from '../audit/audit.repository';
 import { createPublicToken } from '../invoice/public-token.util';
 import { lock } from '../persistence/transaction-lock';
@@ -24,13 +30,17 @@ interface SeedMarker {
 
 // Run manually against a local database. A marker records exactly which rows
 // this script owns, so an existing account or unrelated data is never removed.
-export async function seed(db: DataSource, clean: boolean): Promise<void> {
+export async function seed(db: DataSource, clean: boolean, cache: CleanupCache): Promise<void> {
+  let keys: string[] = [];
   await db.transaction(async (tx) => {
     await lock(tx, 'nexxo:local-seed');
 
     const marker = await findMarker(tx);
     if (clean) {
-      if (marker) await removeFixtures(tx, marker);
+      if (!marker?.details.invoiceIds.length) return;
+      await verifyOwnership(tx, marker);
+      keys = await fixtureCacheKeys(tx, { merchantId: marker.merchant_id, ...marker.details });
+      await cleanWithCache(cache, keys, () => removeFixtures(tx, marker));
       return;
     }
     if (marker?.details.invoiceIds.length) {
@@ -39,6 +49,7 @@ export async function seed(db: DataSource, clean: boolean): Promise<void> {
     }
     await createFixtures(tx, marker);
   });
+  if (keys.length) await verifyCleanup(cache, keys);
 }
 
 async function findMarker(tx: EntityManager): Promise<SeedMarker | undefined> {
@@ -62,7 +73,6 @@ async function findMarker(tx: EntityManager): Promise<SeedMarker | undefined> {
 async function removeFixtures(tx: EntityManager, marker: SeedMarker): Promise<void> {
   const { invoiceIds, attemptIds, reconciliationIds } = marker.details;
   if (invoiceIds.length) {
-    await verifyOwnership(tx, marker);
     // Foreign keys prevent removal if additional, non-seed records reference these rows.
     await tx.query('DELETE FROM reconciliations WHERE id=ANY($1::uuid[])', [reconciliationIds]);
     await tx.query('DELETE FROM attempts WHERE id=ANY($1::uuid[])', [attemptIds]);

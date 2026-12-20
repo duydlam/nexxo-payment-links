@@ -145,6 +145,20 @@ export class InvoiceRepository {
     return row?.id;
   };
 
+  readonly publicStatus = async (
+    manager: EntityManager,
+    token: string,
+    id: string,
+  ): Promise<Invoice['status'] | undefined> => {
+    const row = await manager
+      .getRepository(InvoiceEntity)
+      .createQueryBuilder('i')
+      .select('i.status', 'status')
+      .where('i.id = :id AND i.token = :token', { id, token })
+      .getRawOne<{ status: Invoice['status'] }>();
+    return row?.status;
+  };
+
   readonly publicByToken = (manager: EntityManager, token: string) => {
     return manager
       .getRepository(InvoiceEntity)
