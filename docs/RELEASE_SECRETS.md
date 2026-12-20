@@ -40,14 +40,14 @@ bash /opt/waterbase/deploy/nexxo-payment-links/deploy.sh \
 
 The restricted SSH user invokes the root-owned sudo wrapper, which calls the server deployment script. The wrapper consumes the API ref first and the web ref second. Do not put connection strings, passwords, private keys, or generated credentials in this document or the repository.
 
-## Initial setup status
+## Released configuration
 
 - Five Waterbase SSH secrets are configured, with the dedicated key and host fingerprint kept out of logs and repository files.
 - Both GHCR packages are private. The K3s `ghcr-pull` secret successfully pulled both packages.
-- Cloudflare Tunnel routes `nexxo-payment-links.waterbase.io.vn` to the web Service. This hostname currently serves the deployed platform scaffold.
+- Cloudflare Tunnel routes `nexxo-payment-links.waterbase.io.vn` to the web Service. The [production check](https://github.com/duydlam/nexxo-payment-links/pull/2#issuecomment-7869964753) verified checkout, API sessions and the BullMQ scheduler on Redis DB 1. Keep the API and worker on the same Redis database.
 - Keep a unique strong `JWT_SECRET` in the API runtime Kubernetes Secret. Do not use the local template value in production.
 
-## Required before the first Payment Links rollout
+## Worker rollout
 
 The existing two-image SSH contract stays in place. The branch includes the migration and worker hook. A branch push does not install server-owned scripts or change Redis permissions.
 

@@ -1,0 +1,27 @@
+# nexxo-fp: 9fed73d1
+name: Check Payment Links containers
+description: Exercise the API, web and worker on an isolated GitHub runner
+runs:
+  using: composite
+  steps:
+    - name: Build and start the local stack
+      shell: bash
+      run: docker compose up --build --detach --wait
+    - name: Smoke test API and web containers
+      shell: bash
+      run: |
+        curl --fail --silent http://localhost:3000/api/health/live | jq --exit-status '.status == "ok" and .service == "api"' >/dev/null
+        curl --fail --silent http://localhost:3000/api/health | jq --exit-status '.status == "ok" and .details.database.status == "up" and .details.redis.status == "up"' >/dev/null
+        curl --fail --silent http://localhost:4200/ >/dev/null
+    - name: Verify the API and background worker over HTTP
+      shell: bash
+      run: node --test apps/api/tests/http.mjs
+    - name: Check Nginx after API and worker restart
+      shell: bash
+      run: |
+        docker compose restart api worker
+        curl --retry 12 --retry-delay 2 --retry-all-errors --fail --silent --show-error http://localhost:4200/api/health | jq --exit-status '.status == "ok"' >/dev/null
+    - name: Stop the local stack
+      if: always()
+      shell: bash
+      run: docker compose down

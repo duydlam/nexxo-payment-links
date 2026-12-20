@@ -30,15 +30,5 @@ jobs:
       - name: Remove disposable test services
         if: always()
         run: docker compose -f compose.test.yaml down --volumes
-      - name: Build and start the local stack
-        run: docker compose up --build --detach --wait
-      - name: Smoke test API and web containers
-        run: |
-          curl --fail --silent http://localhost:3000/api/health/live | jq --exit-status '.status == "ok" and .service == "api"' >/dev/null
-          curl --fail --silent http://localhost:3000/api/health | jq --exit-status '.status == "ok" and .details.database.status == "up" and .details.redis.status == "up"' >/dev/null
-          curl --fail --silent http://localhost:4200/ >/dev/null
-      - name: Verify the API and background worker over HTTP
-        run: node --test apps/api/tests/http.mjs
-      - name: Stop the local stack
-        if: always()
-        run: docker compose down
+      - name: Check the local stack over HTTP
+        uses: ./.github/actions/compose-smoke

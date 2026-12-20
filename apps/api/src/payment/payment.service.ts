@@ -4,12 +4,14 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { isPublicToken, publicLinkNotFound } from '../merchant/public-token';
 import { audit, lock, requestKey, saveKey, settings } from '../shared';
 import { MockProviderService } from './mock-provider.service';
+import { PaymentAdmissionPool } from './payment-admission-pool';
 import type {
   AttemptStatus,
   InvoiceStatus,
@@ -108,14 +110,17 @@ export class PaymentService {
   constructor(
     private readonly db: DataSource,
     private readonly provider: MockProviderService,
+    @Optional() private readonly admissionPool?: PaymentAdmissionPool,
   ) {}
 
   async charge(
     token: string,
     key: string | undefined,
     command: PaymentCommand,
+    receivedAt?: Date,
   ): Promise<PaymentView> {
-    const decision = await this.db.transaction(async (tx): Promise<Decision> => {
+    const transact = this.admissionPool ?? this.db;
+    const decision = await transact.transaction(async (tx): Promise<Decision> => {
       // Take the admission lock and observe the original invoice in one SQL
       // statement. Expiry takes this lock exclusively before locking the row.
       const [invoice] = isPublicToken(token)
@@ -133,7 +138,7 @@ export class PaymentService {
         });
         return { rejection: 'invalid_link' };
       }
-      const receivedAt: Date = invoice.admitted_at;
+      const admittedAt: Date = receivedAt ?? invoice.admitted_at;
       const invoiceId: string = invoice.id;
       const observedPending = invoice.status === 'pending';
 
@@ -173,12 +178,12 @@ export class PaymentService {
       const [overlap] = await tx.query(
         `SELECT id FROM attempts WHERE invoice_id = $1 AND created_at <= $2
            AND (finished_at IS NULL OR finished_at > $2) LIMIT 1`,
-        [invoiceId, receivedAt],
+        [invoiceId, admittedAt],
       );
       let reason: string | undefined;
       if (observedPending || overlap || current.status === 'pending') reason = 'pending';
       else if (current.status !== 'unpaid') reason = current.status;
-      else if (receivedAt.getTime() >= current.expires_at.getTime()) reason = 'expired';
+      else if (admittedAt.getTime() >= current.expires_at.getTime()) reason = 'expired';
       if (reason) {
         await saveKey(tx, request.hash, { rejection: reason });
         return reject(reason);
@@ -381,23 +386,30 @@ export class PaymentService {
   }
 
   /** Applies a stored receipt after a scheduled recovery has been admitted. */
-  async recover(attemptId: string): Promise<void> {
-    await this.settle(attemptId, 'recovery');
+  async recover(attemptId: string, claimId?: string): Promise<void> {
+    await this.settle(attemptId, 'recovery', undefined, claimId);
   }
 
   private async ownsJob(tx: EntityManager, job: PaymentJob): Promise<boolean> {
     const [row] = await tx.query(
       `SELECT id FROM outbox WHERE id = $1 AND attempt_id = $2 AND claim_id = $3
-         AND status = 'PROCESSING' AND locked_until > clock_timestamp() FOR UPDATE`,
+         AND status = 'PROCESSING' FOR UPDATE`,
       [job.id, job.attempt_id, job.claim_id],
     );
-    return !!row;
+    if (!row) return false;
+    // Check time after acquiring the row lock, including any time spent waiting.
+    const [lease] = await tx.query(
+      'SELECT locked_until > clock_timestamp() AS valid FROM outbox WHERE id = $1',
+      [job.id],
+    );
+    return lease?.valid === true;
   }
 
   private async settle(
     attemptId: string,
     actor: 'worker' | 'recovery',
     job?: PaymentJob,
+    recoveryClaimId?: string,
   ): Promise<void> {
     await this.db.transaction(async (tx) => {
       await lock(tx, `receipt:${attemptId}`);
@@ -406,7 +418,7 @@ export class PaymentService {
       ]);
       if (!attempt) return;
       const invoice = await invoiceById(tx, attempt.invoice_id, true);
-      await this.settleLocked(tx, invoice, attemptId, actor, job);
+      await this.settleLocked(tx, invoice, attemptId, actor, job, recoveryClaimId);
     });
   }
 
@@ -416,6 +428,7 @@ export class PaymentService {
     attemptId: string,
     actor: 'api' | 'sweep' | 'worker' | 'recovery',
     job?: PaymentJob,
+    recoveryClaimId?: string,
   ): Promise<void> {
     const [attempt] = (await tx.query('SELECT * FROM attempts WHERE id = $1 FOR UPDATE', [
       attemptId,
@@ -429,6 +442,14 @@ export class PaymentService {
     const timeout = outbox.find((row) => row.kind === 'PAYMENT_TIMEOUT');
     if (!mock || !timeout) throw new Error('Payment outbox is incomplete');
     if (job && !(await this.ownsJob(tx, job))) return;
+    if (recoveryClaimId) {
+      const [claim] = await tx.query(
+        `SELECT id FROM outbox WHERE id=$1 AND claim_id=$2
+          AND recover_at>clock_timestamp() AND status IN ('FAILED','DONE','RECOVERED')`,
+        [mock.id, recoveryClaimId],
+      );
+      if (!claim) return;
+    }
 
     const maxRecoveries = settings().recoveries;
     if (
@@ -466,10 +487,18 @@ export class PaymentService {
       );
       await tx.query('UPDATE invoices SET status = $2 WHERE id = $1', [invoice.id, invoiceStatus]);
       if (timely) {
-        await this.finishOutbox(tx, mock.id, mock.status === 'FAILED' ? 'RECOVERED' : 'DONE');
+        if (mock.status === 'FAILED') {
+          await this.recoverOutbox(tx, mock.id, invoice, attemptId, actor);
+        } else {
+          await this.finishOutbox(tx, mock.id, 'DONE');
+        }
         await this.finishOutbox(tx, timeout.id, 'SKIPPED');
       } else {
-        await this.finishOutbox(tx, timeout.id, timeout.status === 'FAILED' ? 'RECOVERED' : 'DONE');
+        if (timeout.status === 'FAILED') {
+          await this.recoverOutbox(tx, timeout.id, invoice, attemptId, actor);
+        } else {
+          await this.finishOutbox(tx, timeout.id, 'DONE');
+        }
       }
       await audit(tx, status === 'succeeded' ? 'PAYMENT_SUCCEEDED' : 'PAYMENT_FAILED', {
         invoiceId: invoice.id,
@@ -553,14 +582,54 @@ export class PaymentService {
     if (job?.kind === 'MOCK_PROVIDER_RESULT') {
       await this.finishOutbox(tx, mock.id, 'DONE');
     } else if (actor === 'recovery' && mock.status === 'FAILED' && receipts.length) {
-      await this.finishOutbox(tx, mock.id, 'RECOVERED');
+      await this.recoverOutbox(tx, mock.id, invoice, attemptId, actor);
     }
+  }
+
+  private async recoverOutbox(
+    tx: EntityManager,
+    id: string,
+    invoice: InvoiceRow,
+    attemptId: string,
+    actor: 'api' | 'sweep' | 'worker' | 'recovery',
+  ): Promise<void> {
+    // The conditional update also prevents a second event when settlement
+    // reaches this record twice in the same transaction.
+    const [row] = await tx.query(
+      `WITH changed AS (
+         UPDATE outbox SET status='RECOVERED', claim_id=NULL, locked_until=NULL
+          WHERE id=$1 AND status='FAILED'
+          RETURNING kind, retries, recoveries, last_error
+       ) SELECT * FROM changed`,
+      [id],
+    );
+    if (!row) return;
+    await audit(tx, 'OUTBOX_RECOVERED', {
+      invoiceId: invoice.id,
+      attemptId,
+      merchantId: invoice.merchant_id,
+      reason: row.kind === 'PAYMENT_TIMEOUT' ? 'timeout_recovered' : 'provider_result_recovered',
+      details: {
+        actor: actor === 'api' ? 'api' : 'worker',
+        source: actor === 'api' ? 'api' : 'worker',
+        recoveredAt: (await databaseTime(tx)).toISOString(),
+        outboxId: id,
+        kind: row.kind,
+        before: 'FAILED',
+        after: 'RECOVERED',
+        retries: row.retries,
+        recoveries: row.recoveries,
+        lastError: row.last_error,
+        amount: invoice.amount,
+        currency: invoice.currency,
+      },
+    });
   }
 
   private async finishOutbox(
     tx: EntityManager,
     id: string,
-    status: 'DONE' | 'SKIPPED' | 'RECOVERED',
+    status: 'DONE' | 'SKIPPED',
   ): Promise<void> {
     await tx.query(
       'UPDATE outbox SET status = $2, claim_id = NULL, locked_until = NULL WHERE id = $1',

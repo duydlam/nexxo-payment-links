@@ -201,4 +201,165 @@ integration('payment link boundaries', () => {
     );
     expect([attempts, outbox]).toEqual(['1', '2']);
   });
+
+  it('records every expired payment rejection without starting work or exposing secrets', async () => {
+    const item = await invoice('expired-audit');
+    await clock(cutoff);
+    for (const key of ['expired-secret-a', 'expired-secret-b']) {
+      await expect(payments.charge(item.token, key, command)).rejects.toThrow();
+    }
+    // Replaying a rejected request also records the rejection again.
+    await expect(payments.charge(item.token, 'expired-secret-a', command)).rejects.toThrow();
+    const events = await db.query(
+      'SELECT event,reason,details FROM audit_events WHERE invoice_id=$1 ORDER BY id',
+      [item.id],
+    );
+    const rejected = events.filter((row: { event: string }) => row.event === 'PAYMENT_REJECTED');
+    expect(rejected).toEqual(
+      Array(3).fill({
+        event: 'PAYMENT_REJECTED',
+        reason: 'expired',
+        details: { actor: 'payer', amount: '100', currency: 'VND' },
+      }),
+    );
+    expect(events.filter((row: { event: string }) => row.event === 'PAYMENT_RETRY')).toHaveLength(
+      1,
+    );
+    expect(JSON.stringify(events)).not.toContain(item.token);
+    expect(JSON.stringify(events)).not.toContain('expired-secret');
+    const [work] = await db.query(
+      `SELECT (SELECT count(*) FROM attempts WHERE invoice_id=$1) AS attempts,
+              (SELECT count(*) FROM outbox o JOIN attempts a ON a.id=o.attempt_id WHERE a.invoice_id=$1) AS outbox`,
+      [item.id],
+    );
+    expect(work).toEqual({ attempts: '0', outbox: '0' });
+  });
+
+  async function rejectAudit(event: string, operation: () => Promise<void>) {
+    await db.query(`CREATE FUNCTION reject_boundary_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.event = TG_ARGV[0] THEN RAISE EXCEPTION 'Test audit rollback'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER reject_boundary_audit BEFORE INSERT ON audit_events
+      FOR EACH ROW EXECUTE FUNCTION reject_boundary_audit('${event}');`);
+    try {
+      await operation();
+    } finally {
+      await db.query(
+        'DROP TRIGGER reject_boundary_audit ON audit_events; DROP FUNCTION reject_boundary_audit()',
+      );
+    }
+  }
+
+  it.each(['cancel', 'expire'] as const)(
+    'rolls back the %s transition and its audit together',
+    async (action) => {
+      const item = await invoice('rollback-' + action);
+      if (action === 'expire') await clock(cutoff);
+      const event = action === 'cancel' ? 'INVOICE_CANCELLED' : 'INVOICE_EXPIRED';
+      const transition = () =>
+        action === 'cancel' ? merchant.cancel(merchantId, item.id) : payments.refresh(item.id);
+      await rejectAudit(event, async () => {
+        await expect(transition()).rejects.toThrow('Test audit rollback');
+        const [row] = await db.query('SELECT status FROM invoices WHERE id=$1', [item.id]);
+        expect(row.status).toBe('unpaid');
+        const [{ count }] = await db.query(
+          'SELECT count(*) FROM audit_events WHERE invoice_id=$1 AND event=$2',
+          [item.id, event],
+        );
+        expect(count).toBe('0');
+      });
+      await transition();
+      await transition();
+      const [row] = await db.query('SELECT status FROM invoices WHERE id=$1', [item.id]);
+      expect(row.status).toBe(action === 'cancel' ? 'cancelled' : 'expired');
+      const events = await db.query(
+        'SELECT details FROM audit_events WHERE invoice_id=$1 AND event=$2',
+        [item.id, event],
+      );
+      expect(events).toHaveLength(1);
+      expect(events[0].details).toMatchObject({
+        before: 'unpaid',
+        after: action === 'cancel' ? 'cancelled' : 'expired',
+        amount: '100',
+        currency: 'VND',
+      });
+    },
+  );
+
+  it('records expiration and rejection once when expiry occurs before cancellation takes its lock', async () => {
+    const item = await invoice('cancel-at-expiry');
+    await clock(cutoff);
+    // Simulate expiry after the preliminary refresh but before the cancellation lock.
+    const refresh = vi.spyOn(payments, 'refresh').mockResolvedValueOnce();
+    try {
+      await expect(merchant.cancel(merchantId, item.id)).rejects.toThrow('Invoice đã hết hạn');
+    } finally {
+      refresh.mockRestore();
+    }
+    const events = await db.query(
+      'SELECT event,reason,details FROM audit_events WHERE invoice_id=$1 AND event IN ($2,$3) ORDER BY id',
+      [item.id, 'INVOICE_EXPIRED', 'INVOICE_CANCEL_REJECTED'],
+    );
+    expect(events).toEqual([
+      {
+        event: 'INVOICE_EXPIRED',
+        reason: 'link_expired',
+        details: {
+          actor: 'system',
+          before: 'unpaid',
+          after: 'expired',
+          amount: '100',
+          currency: 'VND',
+        },
+      },
+      {
+        event: 'INVOICE_CANCEL_REJECTED',
+        reason: 'Invoice đã hết hạn',
+        details: {
+          actor: 'merchant',
+          before: 'expired',
+          after: 'expired',
+          amount: '100',
+          currency: 'VND',
+        },
+      },
+    ]);
+  });
+
+  it('rolls back creation and payment start when their audit cannot be written', async () => {
+    const counts = async () => {
+      const [row] = await db.query(
+        `SELECT (SELECT count(*) FROM invoices) AS invoices,
+                (SELECT count(*) FROM attempts) AS attempts,
+                (SELECT count(*) FROM outbox) AS outbox,
+                (SELECT count(*) FROM request_keys) AS keys,
+                (SELECT count(*) FROM audit_events) AS audit`,
+      );
+      return row;
+    };
+    const beforeCreate = await counts();
+    await rejectAudit('INVOICE_CREATED', async () => {
+      await expect(merchant.create(merchantId, 'rollback-create', input)).rejects.toThrow(
+        'Test audit rollback',
+      );
+      expect(await counts()).toEqual(beforeCreate);
+    });
+    const item = await merchant.create(merchantId, 'rollback-create', input);
+    const beforeCharge = await counts();
+    await rejectAudit('PAYMENT_STARTED', async () => {
+      await expect(payments.charge(item.token, 'rollback-charge', command)).rejects.toThrow(
+        'Test audit rollback',
+      );
+      expect(await counts()).toEqual(beforeCharge);
+      const [row] = await db.query('SELECT status FROM invoices WHERE id=$1', [item.id]);
+      expect(row.status).toBe('unpaid');
+    });
+    await expect(payments.charge(item.token, 'rollback-charge', command)).resolves.toMatchObject({
+      status: 'pending',
+    });
+    const events = await db.query(
+      "SELECT event FROM audit_events WHERE invoice_id=$1 AND event IN ('INVOICE_CREATED','PAYMENT_STARTED') ORDER BY id",
+      [item.id],
+    );
+    expect(events).toEqual([{ event: 'INVOICE_CREATED' }, { event: 'PAYMENT_STARTED' }]);
+  });
 });

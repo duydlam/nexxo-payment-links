@@ -34,7 +34,7 @@ export class PaymentScan {
     last_error=CASE WHEN o.status='PROCESSING' THEN 'Claim expired' ELSE last_error END,
     retries=CASE WHEN o.status='PENDING' OR retries >= $1 THEN retries ELSE retries+1 END,
     claim_id=CASE WHEN o.status='PROCESSING' AND retries >= $1 THEN NULL ELSE gen_random_uuid() END,
-    locked_until=CASE WHEN o.status='PROCESSING' AND retries >= $1 THEN NULL ELSE now()+$2 * interval '1 millisecond' END
+    locked_until=CASE WHEN o.status='PROCESSING' AND retries >= $1 THEN NULL ELSE clock_timestamp()+$2 * interval '1 millisecond' END
    FROM candidates c WHERE o.id=c.id RETURNING o.*
  ) SELECT * FROM taken`,
         [retries, leaseMs, recoveryMs],
@@ -55,12 +55,15 @@ export class PaymentScan {
     const delay = exhausted ? cfg.recoveryMs : cfg.backoffMs * cfg.backoffFactor ** job.retries;
     await this.db.transaction(async (tx) => {
       const rows = await tx.query(
-        `WITH changed AS (
+        `WITH locked AS MATERIALIZED (
+ SELECT id FROM outbox WHERE id=$1 FOR UPDATE
+ ), changed AS (
  UPDATE outbox SET status=$3,last_error=$4,claim_id=NULL,locked_until=NULL,
  due_at=CASE WHEN $3='RETRY' THEN clock_timestamp()+$5 * interval '1 millisecond' ELSE due_at END,
  failed_at=CASE WHEN $3='FAILED' THEN clock_timestamp() END,
  recover_at=CASE WHEN $3='FAILED' THEN clock_timestamp()+$5 * interval '1 millisecond' END
- WHERE id=$1 AND claim_id=$2 AND status='PROCESSING' AND locked_until>clock_timestamp() RETURNING id)
+ FROM locked WHERE outbox.id=locked.id AND claim_id=$2 AND status='PROCESSING'
+ AND locked_until>clock_timestamp() RETURNING outbox.id)
  SELECT * FROM changed`,
         [job.id, job.claim_id, exhausted ? 'FAILED' : 'RETRY', reason, delay],
       );
@@ -77,7 +80,7 @@ export class PaymentScan {
   // receipt needs both failures, a terminal attempt needs only the provider.
   async recoverDue() {
     const { recoveries, recoveryMs } = settings();
-    const due: { attempt_id: string }[] = await this.db.query(
+    const due: { id: string; attempt_id: string; claim_id: string }[] = await this.db.query(
       `WITH candidates AS (
  SELECT m.id FROM outbox m JOIN attempts a ON a.id=m.attempt_id
  JOIN outbox t ON t.attempt_id=m.attempt_id AND t.kind='PAYMENT_TIMEOUT'
@@ -94,29 +97,44 @@ export class PaymentScan {
    AND (a.status<>'pending' OR r.received_at<a.timeout_at))
  ORDER BY m.failed_at LIMIT 16 FOR UPDATE OF m SKIP LOCKED
  ), claimed AS (
- UPDATE outbox o SET recoveries=recoveries+CASE WHEN o.status='FAILED' THEN 1 ELSE 0 END,recover_at=now()+$2 * interval '1 millisecond'
- FROM candidates c WHERE o.id=c.id RETURNING o.attempt_id)
+ UPDATE outbox o SET recoveries=recoveries+CASE WHEN o.status='FAILED' THEN 1 ELSE 0 END,
+   recover_at=clock_timestamp()+$2 * interval '1 millisecond',claim_id=gen_random_uuid()
+ FROM candidates c WHERE o.id=c.id RETURNING o.id,o.attempt_id,o.claim_id)
  SELECT * FROM claimed`,
       [recoveries, recoveryMs],
     );
-    for (const { attempt_id: attemptId } of due) {
+    for (const { id, attempt_id: attemptId, claim_id: claimId } of due) {
       try {
-        await this.payments.recover(attemptId);
+        await this.payments.recover(attemptId, claimId);
       } catch (error) {
         // A fresh delivery is not a recovery. Only enter the bounded retry
         // schedule if its first settlement fails and the receipt is still pending.
-        await this.db.query(
-          `UPDATE outbox SET status='FAILED',failed_at=now(),last_error=$2,
-           recover_at=now()+$3 * interval '1 millisecond',recoveries=0
-           WHERE attempt_id=$1 AND kind='MOCK_PROVIDER_RESULT' AND status IN ('DONE','RECOVERED')
-           AND EXISTS (SELECT 1 FROM receipts WHERE attempt_id=$1 AND processed_at IS NULL)`,
-          [attemptId, failureType(error), recoveryMs],
-        );
-        await audit(this.db.manager, 'OUTBOX_RECOVERY_FAILED', {
-          attemptId,
-          reason: failureType(error),
-          details: { actor: 'system' },
+        await this.db.transaction(async (tx) => {
+          const rows = await tx.query(
+            `WITH changed AS (
+             UPDATE outbox SET status='FAILED',
+               failed_at=CASE WHEN status='FAILED' THEN failed_at ELSE clock_timestamp() END,
+               recoveries=CASE WHEN status='FAILED' THEN recoveries ELSE 0 END,
+               last_error=$3,claim_id=NULL,locked_until=NULL,
+               recover_at=clock_timestamp()+$4 * interval '1 millisecond'
+             WHERE id=$1 AND claim_id=$2 AND status IN ('FAILED','DONE','RECOVERED')
+               AND EXISTS (SELECT 1 FROM receipts WHERE attempt_id=$5 AND processed_at IS NULL)
+             RETURNING id
+            ) SELECT * FROM changed`,
+            [id, claimId, failureType(error), recoveryMs, attemptId],
+          );
+          if (rows.length)
+            await audit(tx, 'OUTBOX_RECOVERY_FAILED', {
+              attemptId,
+              reason: failureType(error),
+              details: { actor: 'system', outboxId: id },
+            });
         });
+      } finally {
+        await this.db.query('UPDATE outbox SET claim_id=NULL WHERE id=$1 AND claim_id=$2', [
+          id,
+          claimId,
+        ]);
       }
     }
   }

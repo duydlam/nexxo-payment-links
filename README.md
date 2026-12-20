@@ -4,7 +4,7 @@
 
 A merchant creates an immutable invoice, shares a link and sees the outcome of a simulated payment. Anyone with the link can pay without signing up. This [MIT-licensed](LICENSE) technical test uses a mock provider. It never collects card details or moves real money.
 
-[Local verification and screenshots](docs/ACCEPTANCE.md) · [Requirements](requirements.md) · [Design](solution.md) · [Implementation plan](implementation-plan.md) · [Release contract](docs/RELEASE_SECRETS.md)
+[Verification and screenshots](docs/ACCEPTANCE.md) · [Requirements](requirements.md) · [Design](solution.md) · [Implementation plan](implementation-plan.md) · [Release contract](docs/RELEASE_SECRETS.md)
 
 ## Run locally
 
@@ -87,6 +87,10 @@ The regular test target skips suites requiring external services. The separate i
 
 ## Delivery and agent review
 
-[GitHub Actions](.github/workflows/ci.yml) checks branches and PRs. The [main release](.github/workflows/release.yml) publishes immutable private GHCR images and invokes the restricted Waterbase SSH wrapper. See the [production prerequisites](docs/RELEASE_SECRETS.md) before merging. The deployment target is [nexxo-payment-links.waterbase.io.vn](https://nexxo-payment-links.waterbase.io.vn). A draft PR does not change that environment.
+[GitHub Actions](.github/workflows/ci.yml) checks branches and PRs. The [main release](.github/workflows/release.yml) publishes immutable private GHCR images and invokes the restricted Waterbase SSH wrapper. See the [production prerequisites](docs/RELEASE_SECRETS.md) before merging. The deployment target is [nexxo-payment-links.waterbase.io.vn](https://nexxo-payment-links.waterbase.io.vn). The [last production check](https://github.com/duydlam/nexxo-payment-links/pull/2#issuecomment-7869964753) covers release 24792de. Branch builds stay local or in CI.
 
 Three parallel GPT-6 Luna agents owned merchant/auth, payment processing and the UI. The lead defined the API contract and schema, implemented the scheduler and integration checks, and checked the results independently. Docker exposed a JWT dependency missing from the merchant module. Browser inspection caught misaligned reconciliation IDs. Both were corrected and rechecked. Further reviews added deterministic boundary tests and late browser-session cases. See [agent logs](agent-log/) and [evaluation results](docs/ACCEPTANCE.md).
+
+The candidate specified the payment boundary and retry rules. A technical resend keeps its key, while a new attempt uses a new one. The candidate also required manual refresh, a read-only reconciliation view and a separate production Redis database. These decisions guided the tests for simultaneous submissions, delayed provider results and independent logouts.
+
+**Log correction.** The original [CI health task](agent-log/20261217-050014-ci-health-smoke.md) records fingerprint `3955ecdd`. Its current path yields `23157f72`. The original log is preserved under the repository's agent instructions.

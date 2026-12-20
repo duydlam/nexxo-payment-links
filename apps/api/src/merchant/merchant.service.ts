@@ -211,6 +211,7 @@ export class MerchantService {
         await audit(tx, expired ? 'INVOICE_EXPIRED' : 'INVOICE_CANCELLED', {
           merchantId,
           invoiceId: id,
+          reason: expired ? 'link_expired' : undefined,
           details: {
             actor: expired ? 'system' : 'merchant',
             before: 'unpaid',
@@ -224,7 +225,13 @@ export class MerchantService {
             merchantId,
             invoiceId: id,
             reason: 'Invoice đã hết hạn',
-            details: { actor: 'merchant', before: status, after: status },
+            details: {
+              actor: 'merchant',
+              before: status,
+              after: status,
+              amount: row.amount,
+              currency: row.currency,
+            },
           });
           return { error: 'Invoice đã hết hạn' };
         }

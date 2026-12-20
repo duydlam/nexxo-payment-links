@@ -69,6 +69,8 @@ function switchSession(session: Session) {
 }
 
 describe.each([
+  ['network disconnect', () => new AxiosError('Network Error', 'ERR_NETWORK')],
+  ['HTTP 408', () => httpError(408)],
   ['HTTP 503', () => httpError(503)],
   ['timeout', timeout],
 ] as const)('%s recovery', (_label, failure) => {
@@ -250,4 +252,62 @@ describe('public links', () => {
     expect(requests[1].headers.has('Idempotency-Key')).toBe(true);
     expect(merchantApi.get).not.toHaveBeenCalled();
   });
+});
+
+it('copies the right public URL for each invoice state, even after expiry', async () => {
+  localStorage.setItem(SESSION_KEY, JSON.stringify(a));
+  const rows = ['unpaid', 'pending', 'paid', 'expired', 'cancelled'].map((status, i) => ({
+    ...invoice,
+    status,
+    id: String(i),
+    token: String(i).repeat(64),
+    description: 'Invoice ' + status,
+    expiresAt: status === 'expired' ? '2020-01-01T00:00:00Z' : invoice.expiresAt,
+  }));
+  vi.mocked(merchantApi.get).mockImplementation(async (url) => ok(url === '/invoices' ? rows : {}));
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+  try {
+    render(<App />);
+    for (const row of rows) {
+      const tr = (await screen.findByText(row.description)).closest('tr');
+      if (!tr) throw new Error('Expected an invoice row');
+      fireEvent.click(within(tr).getByRole('button', { name: 'Sao chép link' }));
+      await waitFor(() =>
+        expect(writeText).toHaveBeenLastCalledWith(window.location.origin + '/pay/' + row.token),
+      );
+    }
+    expect(writeText).toHaveBeenCalledTimes(rows.length);
+    expect(merchantApi.post).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('restores A after expiry and B login, replaying only A with the new session', async () => {
+  localStorage.setItem(SESSION_KEY, JSON.stringify(a));
+  const post = vi.mocked(merchantApi.post);
+  post.mockRejectedValueOnce(timeout()).mockResolvedValueOnce(ok({}));
+  render(<App />);
+  await openInvoice('Invoice A', '123');
+  await screen.findByRole('button', { name: 'Thử gửi lại' });
+  const saved = getPending(a.merchant.id);
+  act(() => window.dispatchEvent(new CustomEvent('nexxo:expired', { detail: a.sessionId })));
+  await screen.findByRole('heading', { name: 'Đăng nhập' });
+  switchSession(b);
+  await screen.findByRole('heading', { name: 'Chưa có hóa đơn' });
+  expect(screen.queryByRole('button', { name: 'Thử gửi lại' })).toBeNull();
+  expect((screen.getByRole('button', { name: 'Tạo hóa đơn' }) as HTMLButtonElement).disabled).toBe(
+    false,
+  );
+  switchSession({ ...a, sessionId: 'renewed', accessToken: 'renewed' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Thử gửi lại' }));
+  await screen.findByText('Đã tạo hóa đơn.');
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(post.mock.calls[1][1]).toEqual(saved?.payload);
+  expect(post.mock.calls[1][2]?.headers).toMatchObject({
+    'Idempotency-Key': saved?.key,
+    Authorization: 'Bearer renewed',
+  });
+  expect(getPending('a')).toBeNull();
 });

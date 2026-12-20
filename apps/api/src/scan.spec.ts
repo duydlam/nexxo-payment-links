@@ -136,7 +136,7 @@ integration('Outbox leases and recovery', () => {
         expect(jobs.map((j: { status: string }) => j.status)).toEqual(
           ok ? ['RECOVERED', 'SKIPPED'] : ['FAILED', 'FAILED'],
         );
-        expect(jobs[0].last_error).toBe('test');
+        expect(jobs[0].last_error).toBe(ok ? 'test' : 'Error');
       } finally {
         recover.mockRestore();
       }
