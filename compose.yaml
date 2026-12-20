@@ -66,6 +66,7 @@ services:
       - '127.0.0.1:4200:80'
     environment:
       API_SERVICE_HOST: api
+      API_DNS_OPTION: resolve
     depends_on:
       api:
         condition: service_healthy

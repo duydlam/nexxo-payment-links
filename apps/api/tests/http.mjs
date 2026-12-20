@@ -63,7 +63,12 @@ test(
     const hidden = await request('/invoices/' + invoice.id, { bearer: other, status: 404 });
     const absent = await request('/invoices/' + randomUUID(), { bearer: other, status: 404 });
     assert.equal(hidden.message, absent.message);
-    await request('/invoices/' + invoice.id + '/cancel', { bearer: other, body: {}, status: 404 });
+    const cancelAsOther = (id) =>
+      request('/invoices/' + id + '/cancel', { bearer: other, body: {}, status: 404 });
+    const hiddenCancel = await cancelAsOther(invoice.id);
+    const absentCancel = await cancelAsOther(randomUUID());
+    assert.equal(hiddenCancel.message, absentCancel.message);
+    assert.equal((await request('/reconciliations', { bearer: other })).length, 0);
     const url = '/public/' + invoice.token;
     const view = await request(url);
     assert.deepEqual(Object.keys(view).sort(), [
@@ -90,8 +95,12 @@ test(
         status: 409,
       });
     }
-    for (const override of [{ amount: '0' }, { currency: 'VND' }])
+    for (const override of [{ amount: '123449' }, { amount: '123451' }, { currency: 'VND' }])
       await charge({ ...fail, ...override }, randomUUID(), 400);
+    const unchanged = await request(url);
+    assert.equal(unchanged.amount, body.amount);
+    assert.equal(unchanged.currency, body.currency);
+    assert.equal(unchanged.status, 'unpaid');
     await charge(fail, undefined, 400);
     await request('/public/invalid/charge', { body: fail, key: randomUUID(), status: 404 });
     const keyA = randomUUID();
@@ -121,6 +130,9 @@ test(
 
 test('Nginx routes malformed payment links to the same React shell as valid links', async () => {
   const base = 'http://127.0.0.1:' + Number(process.env.HTTP_WEB_PORT ?? 4200);
+  const health = await fetch(base + '/api/health');
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).status, 'ok');
   const root = await fetch(base);
   assert.equal(root.status, 200);
   const shell = await root.text();

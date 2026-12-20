@@ -69,6 +69,7 @@ services:
       - '${WEB_PORT:-8080}:80'
     environment:
       API_SERVICE_HOST: api
+      API_DNS_OPTION: resolve
     depends_on:
       api:
         condition: service_healthy

@@ -69,23 +69,43 @@ integration('validation rejection HTTP audit', () => {
   });
 
   it('audits DTO validation rejection and rejects malformed input over HTTP', async () => {
-    const response = await fetch(baseUrl + '/api/invoices', {
+    for (const path of ['/api/invoices', '/API/INVOICES/']) {
+      const response = await fetch(baseUrl + path, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + testToken,
+          'content-type': 'application/json',
+          'idempotency-key': 'http-invalid',
+        },
+        body: JSON.stringify({ amount: '100.5', currency: 'VND', description: 'Bad precision' }),
+      });
+      expect(response.status).toBe(400);
+    }
+    const [{ count, reason }] = await db.query(
+      `SELECT count(*), min(reason) AS reason FROM audit_events
+       WHERE event='INVOICE_CREATE_REJECTED' AND merchant_id=$1 AND reason='invalid_payload'`,
+      [merchantId],
+    );
+    expect(count).toBe('2');
+    expect(reason).toBe('invalid_payload');
+    const [before] = await db.query('SELECT count(*) FROM invoices WHERE merchant_id=$1', [
+      merchantId,
+    ]);
+    expect(before.count).toBe('0');
+    const valid = await fetch(baseUrl + '/api/invoices', {
       method: 'POST',
       headers: {
         authorization: 'Bearer ' + testToken,
         'content-type': 'application/json',
         'idempotency-key': 'http-invalid',
       },
-      body: JSON.stringify({ amount: '100.5', currency: 'VND', description: 'Bad precision' }),
+      body: JSON.stringify({ amount: '100', currency: 'VND', description: 'Valid' }),
     });
-    expect(response.status).toBe(400);
-    const [{ count, reason }] = await db.query(
-      `SELECT count(*), min(reason) AS reason FROM audit_events
-       WHERE event='INVOICE_CREATE_REJECTED' AND merchant_id=$1 AND reason='invalid_payload'`,
-      [merchantId],
-    );
-    expect(count).toBe('1');
-    expect(reason).toBe('invalid_payload');
+    expect(valid.status).toBe(201);
+    const [after] = await db.query('SELECT count(*) FROM invoices WHERE merchant_id=$1', [
+      merchantId,
+    ]);
+    expect(after.count).toBe('1');
   });
 
   it('rejects an amount override without recording raw inputs or consuming a payment key', async () => {
@@ -103,11 +123,25 @@ integration('validation rejection HTTP audit', () => {
       });
     const valid = { method: 'card', outcome: 'success' };
     expect((await charge({ ...valid, amount: '99999' })).status).toBe(400);
+    const slash = await fetch(url + '/CHARGE/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'idempotency-key': 'http-charge' },
+      body: JSON.stringify({ ...valid, amount: '99999' }),
+    });
+    expect(slash.status).toBe(400);
     const rows = await db.query(
       "SELECT reason,details FROM audit_events WHERE event='PAYMENT_REJECTED' AND invoice_id=$1",
       [invoice.id],
     );
-    expect(rows).toEqual([{ reason: 'invalid_payload', details: { actor: 'payer' } }]);
+    expect(rows).toEqual(
+      Array(2).fill({
+        reason: 'invalid_payload',
+        details: { actor: 'payer', amount: '1250', currency: 'USD' },
+      }),
+    );
+    expect(JSON.stringify(rows)).not.toContain(invoice.token);
+    expect(JSON.stringify(rows)).not.toContain('http-charge');
+    expect(JSON.stringify(rows)).not.toContain('99999');
     expect(
       await db.query('SELECT id FROM attempts WHERE invoice_id=$1', [invoice.id]),
     ).toHaveLength(0);

@@ -1,5 +1,5 @@
 // nexxo-fp: 62e0a212
-import { Body, Controller, Get, Headers, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Req } from '@nestjs/common';
 import { IsIn } from 'class-validator';
 import { PaymentService } from './payment.service';
 import type { PaymentMethod, PaymentOutcome, PaymentView } from './payment.types';
@@ -12,6 +12,10 @@ class ChargeDto {
   outcome!: PaymentOutcome;
 }
 
+interface ChargeRequest {
+  paymentReceivedAt?: Date;
+}
+
 @Controller('public')
 export class PaymentController {
   constructor(private readonly payments: PaymentService) {}
@@ -21,8 +25,9 @@ export class PaymentController {
     @Param('token') token: string,
     @Headers('idempotency-key') key: string | undefined,
     @Body() command: ChargeDto,
+    @Req() request: ChargeRequest,
   ): Promise<PaymentView> {
-    return this.payments.charge(token, key, command);
+    return this.payments.charge(token, key, command, request.paymentReceivedAt);
   }
 
   @Get(':token/attempts/:reference')

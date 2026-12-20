@@ -631,8 +631,15 @@ Với khung 3–4 giờ, phần rủi ro nhất là phối hợp request đồng
 
 Các bước dưới đây cụ thể hóa [yêu cầu bàn giao](requirements.md#23-nền-tảng-bảo-mật-và-bàn-giao). Chỉ đánh dấu sau khi có bằng chứng cho phiên bản nộp.
 
-- [ ] Từ bản sao sạch của repository, chạy một lệnh theo README. Xác nhận migration hoàn tất, PostgreSQL, Redis, API, worker và web hoạt động. Tạo invoice và kiểm tra worker xử lý thanh toán khi đóng tab.
+- [x] Từ bản sao sạch của repository, chạy một lệnh theo README. Xác nhận migration hoàn tất, PostgreSQL, Redis, API, worker và web hoạt động. Tạo invoice và kiểm tra worker xử lý thanh toán khi đóng tab.
 - [ ] Đối chiếu commit trên `main` với lần chạy GitHub Actions. Kiểm tra format, lint và tests thành công trước khi đẩy image lên GHCR riêng tư. Xác nhận K3s chạy đúng phiên bản web, API và worker, trong đó API và worker dùng cùng image.
 - [ ] Trên bản công khai, tự đăng ký merchant, tạo invoice, sao chép link và mở ở cửa sổ ẩn danh. Chọn **Charge Fail**, bấm **Làm mới**, thử lại khi link còn hạn với **Charge Success**. Xác nhận cả hai phía thấy `paid` sau khi làm mới.
-- [ ] Đính kèm kết quả kiểm thử về tiền, gửi lại yêu cầu, phân quyền và audit. Ảnh chụp chỉ dùng dữ liệu mô phỏng và không để lộ thông tin xác thực. Đối chiếu các thay đổi của agent với kết quả kiểm thử và ghi rõ phần ứng viên đã kiểm tra hoặc điều chỉnh.
-- [ ] Kiểm tra repository công khai, giấy phép mã nguồn mở, fingerprint, dấu nhận diện commit và `agent-log/`. README nêu phạm vi, cách chạy, lý do chọn cơ chế xác thực và mật mã, đánh đổi, hạn chế và hướng cải thiện. Xác minh các đường dẫn đến repository, ứng dụng và bằng chứng kiểm thử.
+- [x] Đính kèm kết quả kiểm thử về tiền, gửi lại yêu cầu, phân quyền và audit. Ảnh chụp chỉ dùng dữ liệu mô phỏng và không để lộ thông tin xác thực. Đối chiếu các thay đổi của agent với kết quả kiểm thử và ghi rõ phần ứng viên đã kiểm tra hoặc điều chỉnh.
+- [x] Kiểm tra repository công khai, giấy phép mã nguồn mở, fingerprint, dấu nhận diện commit và `agent-log/`. README nêu phạm vi, cách chạy, lý do chọn cơ chế xác thực và mật mã, đánh đổi, hạn chế và hướng cải thiện. Xác minh các đường dẫn đến repository, ứng dụng và bằng chứng kiểm thử.
+
+### Đối chiếu triển khai trước khi bàn giao
+
+- API ghi thời điểm đến ở HTTP middleware trước khi phân tích body. Mỗi replica API mở riêng bốn kết nối PostgreSQL cho transaction tiếp nhận payment. Khi tất cả đang bận, API trả HTTP 503 trước khi nhận lệnh nghiệp vụ. Người trả chủ động gửi lại với key và payload cũ. Worker, migration và seed không mở thêm pool này.
+- Khóa dùng chung theo invoice trong transaction tiếp nhận khiến tác vụ hết hạn chờ kết quả commit hoặc rollback. Hạn của attempt tính theo thời điểm tạo attempt. Đồng bộ đồng hồ giữa API và PostgreSQL là cần thiết. Trước khi có khóa, chẳng hạn khi body chưa đến đủ, phía khác vẫn có thể hoàn tất chuyển trạng thái. Hệ thống không đảo ngược trạng thái cuối.
+- Khi chuyển Outbox từ FAILED sang RECOVERED, transaction ghi thêm OUTBOX_RECOVERED với thời điểm, nguồn, mã Outbox, loại việc, trạng thái, lỗi và lượt xử lý. Quyền ghi lease được kiểm tra sau khi khóa dòng. Mỗi lần phục hồi có claim riêng để chặn kết quả cũ.
+- [Bằng chứng kiểm thử](docs/ACCEPTANCE.md) tách bản đã phát hành và phiên bản đang được kiểm tra trong PR.

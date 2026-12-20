@@ -148,7 +148,19 @@ integration('merchant invoices and reconciliation', () => {
       "UPDATE invoices SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
       [expired.id],
     );
-    await expect(merchant.cancel(a, expired.id)).rejects.toBeInstanceOf(ConflictException);
+    await expect(merchant.cancel(a, expired.id)).rejects.toThrow('Invoice đã hết hạn');
+    const paid = await merchant.create(a, 'terminal-paid', { ...input, amount: '0' });
+    await expect(merchant.cancel(a, paid.id)).rejects.toThrow('Invoice đã thanh toán');
+    expect((await merchant.get(a, paid.id)).status).toBe('paid');
+    const rejected = await db.query(
+      `SELECT event, reason FROM audit_events WHERE invoice_id IN ($1,$2)
+       AND event IN ('INVOICE_CANCELLED','INVOICE_CANCEL_REJECTED') ORDER BY id`,
+      [expired.id, paid.id],
+    );
+    expect(rejected).toEqual([
+      { event: 'INVOICE_CANCEL_REJECTED', reason: 'Invoice đã hết hạn' },
+      { event: 'INVOICE_CANCEL_REJECTED', reason: 'Invoice đã thanh toán' },
+    ]);
     expect((await merchant.get(a, expired.id)).status).toBe('expired');
     const events = await db.query(
       'SELECT event FROM audit_events WHERE invoice_id=$1 ORDER BY id',

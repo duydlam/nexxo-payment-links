@@ -1,4 +1,10 @@
 # nexxo-fp: 1ea4a6ef
+upstream payment_api {
+  zone payment_api 64k;
+  # Docker DNS is queried only when Compose supplies the resolve option.
+  resolver 127.0.0.11 valid=3s ipv6=off;
+  server ${API_SERVICE_HOST}:3000 ${API_DNS_OPTION};
+}
 server {
   listen 80;
   # Public payment URLs are bearer capabilities.
@@ -10,7 +16,7 @@ server {
   root /usr/share/nginx/html;
   index index.html;
   location ^~ /api/ {
-    proxy_pass http://${API_SERVICE_HOST}:3000;
+    proxy_pass http://payment_api;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
